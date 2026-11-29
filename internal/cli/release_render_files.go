@@ -144,8 +144,9 @@ func readReleaseInput(input string) (release.Document, error) {
 }
 
 func saveReleaseHTML(ctx context.Context, input, output string, grouping release.GroupBy, document release.Document) (releaseRenderSummary, error) {
-	summary := releaseRenderSummary{Input: input, Output: output, GroupBy: grouping, Repositories: len(document.Components), Draft: document.Release.Draft}
-	for _, component := range document.Components {
+	repositories := document.RepositoryResults()
+	summary := releaseRenderSummary{Input: input, Output: output, GroupBy: grouping, Repositories: len(repositories), Draft: document.Release.Draft}
+	for _, component := range repositories {
 		summary.Commits += len(component.Commits)
 		if component.Status == "failed" {
 			summary.FailedRepositories++

@@ -590,9 +590,14 @@ yas release scan --to 2.2.8 --previous --group my-group
 yas release scan --only my-group/service-a --from 2.2.7 --to 2.2.8
 # Draft an untagged release from the current branch tip:
 yas release scan --from 2.2.7 --to-branch release/2.2 --version 2.2.8 --output drafts/release-2.2.8.yaml
+# Prefill the draft's deployment environment and planned release time:
+yas release scan --from 2.2.7 --to 2.2.8 \
+  --environment Staging --release-date-time '2026-11-28T20:00:00+08:00'
 ```
 
 Choose exactly one target: `--to TAG`, `--to-branch BRANCH`, or `--to-commit SHA`. An explicit `--from TAG` selects the baseline release tag. `--from` and `--previous` are mutually exclusive. `--version` sets the draft's release label without changing the scanned revisions; by default the label comes from the target tag, branch, or commit. Branch and commit targets support drafts before a release tag exists and require an explicit `--from`.
+
+The generated draft's `release.environment` and `release.date_time` start as empty strings for manual completion. `--environment` optionally supplies free text such as `Staging` or `Prod`; `--release-date-time` supplies an RFC3339 timestamp with a time zone. A blank release time is allowed, and scan timestamps are never substituted for the planned release time. New scans omit the legacy `release.date` field; older drafts can retain it for HTML date fallback.
 
 With `--previous`, the target must be an existing stable semantic-version tag such as `2.2.8` or `v2.2.8`. Each repository independently selects its greatest existing lower stable version in the same major/minor series. A previous `2.2.7` can be selected for `2.2.8`; `2.1.9`, `2.3.0`, and prerelease tags are excluded. Optional `v` prefixes are supported. Missing previous versions or ambiguous tags for the same version fail that component rather than guessing.
 
@@ -602,37 +607,85 @@ In an interactive terminal, omitted source and output choices are prompted for a
 
 The YAML document contains:
 
-- `schema_version` and editable `release` metadata, including a blank summary and `draft: true`.
+- `schema_version` and editable `release` metadata, including blank summary/environment/date-time fields and `draft: true`.
 - `scan` timestamps, execution settings, and changed/unchanged/failed totals.
-- Ordered `components` with baseline/target references, their resolved full commit SHAs, status, and any error.
-- One editable `commits` list per component, initialized with the original commit titles/messages, authors, full SHAs, and links.
+- A top-level `changes` list with one blank starter for manually written release-wide changes.
+- A top-level `authors` list immediately after `changes`, grouping each person's editable commits across all repositories. Each commit appears once and includes its repository `project`, title/message, full SHA, link, and editable fields; the author is recorded on the parent group only.
+- Ordered `components` containing only repositories with new commits. These retain repository provenance such as status, baseline/target references, pinned SHAs, and duration, without repeating commit lists.
+- A compact `scan_results` list immediately after `components`, recording other repositories as `unchanged` or `failed`, with an error for failures. These entries contain no empty commit lists, pinned ranges, or durations.
 - Empty `upgrade_notes` and `known_issues` sections for editorial input.
 
-Every `components[].commits[]` entry includes optional numeric identifiers and a blank `remarks` string for a manually written description of the change:
+New drafts include this actual starter item:
 
 ```yaml
-change_request: null
-incident: null
+changes:
+  - id: 1
+    description: ""
+    breaking: false
+    breaking_notes: ""
+    change_request: null
+    incident: null
+```
+
+Fill its description, or copy it and assign each additional change a unique positive ID. Before rendering, complete every description or remove unused starters; use `changes: []` when there are no release-wide changes to describe. Blank descriptions remain validation errors. High-level changes, external identifiers, and breaking notes are not inferred automatically.
+
+Review and edit commit information under `authors[].commits[]`. Each entry starts with an optional change link and blank commit remarks:
+
+```yaml
+change_id: null
 remarks: ""
 ```
 
-`null` means no linked record. Fill the identifiers when relevant and describe the change's impact in `remarks`, for example:
+Author groups are sorted alphabetically using case-insensitive names, with the exact name breaking ties. Exact names remain separate identities rather than being normalized or merged; missing or blank authors are grouped last. Within each author group, commits are sorted by full repository path while preserving their original order within each repository.
+
+`null` means unassigned. Define each release-wide change once, including its change-request and incident identifiers when relevant, then set `change_id` on its related author-grouped commits. One change can cover many commits across repositories:
 
 ```yaml
-change_request: 256
-incident: 128
-remarks: "Restores checkout after payment failures."
+changes:
+  - id: 1
+    description: Fix duplicate REST API request bug
+    breaking: true
+    breaking_notes: "Clients must send an idempotency key. Update API clients before deployment."
+    change_request: 256
+    incident: 128
+authors:
+  - author: Alice
+    commits:
+      - project: my-group/api
+        sha: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        title: Deduplicate API requests
+        change_id: 1
+        remarks: "Restores checkout after payment failures."
+      - project: my-group/web
+        sha: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        title: Prevent duplicate request submission
+        change_id: 1
+components:
+  - project: my-group/api
+    status: changed
+  - project: my-group/web
+    status: changed
+scan_results:
+  - project: my-group/no-new-commits
+    status: unchanged
+  - project: my-group/unavailable
+    status: failed
+    error: Baseline tag could not be read.
 ```
 
-The identifiers and remarks are not fetched or inferred automatically.
+`change_id` references the stable positive `id`, not the change's position in the list. Each commit currently links to at most one change. Change IDs must be unique positive integers, descriptions must be nonblank, and every non-null reference must identify a defined change; invalid definitions or dangling references stop rendering. `change_request` and `incident` belong to the release-wide change. New commit output contains `change_id` and `remarks`, without duplicated event identifiers.
 
-Review and complete release information directly under `commits`, keeping each commit's SHA and link for provenance. Add the release summary, upgrade instructions, and known issues before publishing.
+For a breaking change, use `breaking_notes` to explain the impact, required action, or migration. The HTML Changes section shows these notes only when `breaking: true`, and displays a missing-notes notice if they are blank. Change-request and incident tags appear with the change definition; commit cards keep their author tag without repeating Change, Change Request, or Incident badges.
+
+Existing `schema_version: 1` drafts remain supported, including older files with repository-local `components[].commits[]` lists or unchanged/failed repositories inside `components`. The reader normalizes the supported layouts for the existing HTML renderer without rewriting the input. The old commit key `change` is accepted as an input alias for `change_id`; supplying both keys is rejected. Legacy commit-level event identifiers migrate onto a linked change when consistent, and conflicting values are errors. Unlinked legacy identifiers remain supported for older-file grouping, but new scans do not emit them. For new edits, put event identifiers on the change definition and use `change_id` under `authors[].commits[]`.
+
+Complete release-wide descriptions under `changes` and commit details under `authors[].commits[]`, keeping project paths, SHAs, and links for provenance. Add the release summary, upgrade instructions, and known issues before publishing.
 
 References are resolved once per component, then GitLab's paginated commit listing is read for the pinned `BASELINE_SHA..TARGET_SHA` range. Every page is collected before a successful result is reported. A component is `changed` when this range contains new commits and `unchanged` when it contains none, even if the endpoint SHAs differ. This scan retrieves commit metadata and does not request file diffs.
 
-A missing/inaccessible tag, denied request, timed-out listing, or incomplete pagination is a failed component. Successful and failed components are both saved in the YAML draft in selected configuration order; any component failure returns exit code `1`. Validation errors before scanning do not create a draft.
+A missing/inaccessible tag, denied request, timed-out listing, or incomplete pagination is a failed scan. New YAML saves commit entries under `authors`, changed-repository metadata under `components`, and compact unchanged/failed outcomes under `scan_results`, keeping absence of new commits distinct from incomplete checks. Any repository failure returns exit code `1`. Validation errors before scanning do not create a draft.
 
-`--format text|json` controls the terminal summary; JSON stdout is an array of component results. The YAML output path is announced on stderr, including with `--no-progress`. Release scans do not create the batch HTML operation report. `--dry-run` is rejected because scanning already performs read-only GitLab requests and writes the requested draft.
+`--format text|json` controls the terminal summary. Both formats retain every repository outcome in selection order, including unchanged and failed entries. JSON retains the original repository objects with full scan metadata and commit lists; author grouping and the compact split apply only to saved YAML. Totals and failure exit codes still cover every checked repository. The YAML output path is announced on stderr, including with `--no-progress`. Release scans do not create the batch HTML operation report. `--dry-run` is rejected because scanning already performs read-only GitLab requests and writes the requested draft.
 
 ## Render release notes as HTML
 
@@ -647,7 +700,7 @@ yas release render --input release-notes/yaml/release-notes-2.2.8.yaml
 yas release render \
   --input release-notes/yaml/release-notes-2.2.8.yaml \
   --input release-notes/yaml/release-notes-2.2.9.yaml \
-  --output-dir releases/html --group-by change-request --non-interactive
+  --output-dir releases/html --group-by change --non-interactive
 # A single file can use a custom HTML filename:
 yas release render --input /archive/release.yaml --output releases/custom.html
 ```
@@ -658,23 +711,24 @@ The picker also has a manual-path row that adds one path to the checked files; d
 
 Explicit `--input` is repeatable and preserves command-line path semantics: relative paths start from the configured working directory, and absolute paths are honored. Non-interactive rendering requires at least one `--input`.
 
-Rendering needs no operational configuration, GitLab token, Docker, or network connection. It reads the executable-side locator if present to find the working directory; invalid locator YAML is an error. Each selected YAML produces its own HTML document, without merging releases or rewriting the inputs. Each document includes its completed commit information, identifiers, remarks, release metadata, unchanged components, and any scan failures. It displays the input's `release.draft` value as provided; rendering does not clear that flag.
+Rendering needs no operational configuration, GitLab token, Docker, or network connection. It reads the executable-side locator if present to find the working directory; invalid locator YAML is an error. Each selected YAML produces its own HTML document, without merging releases or rewriting the inputs. Each document includes its release-wide changes, completed commit information, identifiers, remarks, and release metadata. Repository coverage and incomplete-scan warnings include both `components` and `scan_results`, as well as repositories stored in the older mixed format. The header displays the environment and planned release date/time; legacy `release.date` provides date fallback when `date_time` is blank. The changes overview includes definitions without linked commits, and `breaking: true` displays a breaking-change badge. It displays the input's `release.draft` value as provided; rendering does not clear that flag.
 
-Open the HTML in a browser to read it offline or print it. A dropdown switches between all five views without generating another file. `--group-by` selects the initial view and defaults to `repository`:
+Open the HTML in a browser to read it offline or print it. A dropdown switches between all six views without generating another file. `--group-by` selects the initial view and defaults to `repository`:
 
 | Grouping | Commits grouped by |
 | --- | --- |
 | `repository` | Component project |
-| `change-request` | Numeric `change_request` identifier |
-| `incident` | Numeric `incident` identifier |
+| `change-request` | The linked change's numeric `change_request` identifier |
+| `incident` | The linked change's numeric `incident` identifier |
 | `remarks` | Exact `remarks` string, including case and leading/trailing whitespace |
 | `author` | Commit author |
+| `change` | Release-wide change ID, combining linked commits across repositories |
 
-Missing identifiers, remarks, and authors have explicit buckets so those commits remain visible. Remarks are not trimmed, case-folded, or otherwise normalized when grouping.
+Commits without a change assignment remain visible in an unassigned bucket. Change grouping uses the change ID, so distinct changes with the same description remain separate. Missing external identifiers, remarks, and authors also have explicit buckets. In every HTML grouping, commits are sorted alphabetically by full repository path while retaining their input order within each repository. Remarks are not trimmed, case-folded, or otherwise normalized when grouping.
 
 The default output folder is `release-notes/html/` under the working directory. Each output uses its input's basename with a `.html` extension: `/archive/release.yaml` produces `<working-directory>/release-notes/html/release.html`. `--output-dir PATH` selects a shared output folder; a relative folder starts from the working directory, and an absolute folder is honored. `--output PATH` selects a filename for a single input only and is mutually exclusive with `--output-dir`. Existing files are never overwritten, and new HTML files use permissions `0600`.
 
-Interactive rendering asks for the grouping once and applies it to all selected files. A single input retains the HTML-filename prompt; multiple inputs receive one shared output-folder prompt. Enter accepts the respective default. Supplying `--output-dir` skips output prompting. The root `yas` menu also offers **Generate HTML release notes** and can be opened without operational configuration.
+Interactive rendering asks for the grouping once and applies it to all selected files. **Change** is option `6`, with the original five grouping choices retaining their numbers. A single input retains the HTML-filename prompt; multiple inputs receive one shared output-folder prompt. Enter accepts the respective default. Supplying `--output-dir` skips output prompting. The root `yas` menu also offers **Generate HTML release notes** and can be opened without operational configuration.
 
 Rendering continues after individual read/parse failures or existing output files, preserving successful documents and returning exit code `1` when any input fails. If selected inputs would create the same output basename, all colliding selections fail before writing their HTML files; other inputs still proceed. With `--format json`, multiple inputs produce an ordered array of per-file results including input/output paths, status, error, and release counts/metadata. A single input keeps the existing JSON summary object.
 

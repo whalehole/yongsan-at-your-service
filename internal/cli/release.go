@@ -27,6 +27,7 @@ func (a *app) releaseScan() *cobra.Command {
 	var scope groupOptions
 	var only []string
 	var output string
+	var environment, releaseDateTime string
 	var concurrency int
 	cmd := &cobra.Command{Use: "scan", Short: "Collect new commits between releases and write draft release-notes YAML", Args: cobra.NoArgs}
 	scope.bind(cmd)
@@ -36,6 +37,8 @@ func (a *app) releaseScan() *cobra.Command {
 	f.StringVar(&options.ToBranch, "to-branch", "", "Current release branch for an untagged release (exclusive with --to and --to-commit)")
 	f.StringVar(&options.ToCommit, "to-commit", "", "Current release commit for an untagged release (exclusive with --to and --to-branch)")
 	f.StringVar(&options.Version, "version", "", "Release version label in the draft (default: target tag, branch, or commit)")
+	f.StringVar(&environment, "environment", "", "Release environment label for the draft (for example Staging or Prod)")
+	f.StringVar(&releaseDateTime, "release-date-time", "", "Release date/time in RFC3339 format with timezone (for example 2026-11-28T20:00:00+08:00)")
 	f.BoolVar(&options.Previous, "previous", false, "Detect the previous existing stable version tag in the same major/minor release line")
 	f.StringArrayVar(&only, "only", nil, "Select a configured project identifier (repeatable)")
 	f.StringVar(&output, "output", "", "New .yaml/.yml draft file relative to working_directory (default: release-notes/yaml/release-notes-VERSION.yaml; never overwrites)")
@@ -47,6 +50,9 @@ func (a *app) releaseScan() *cobra.Command {
 		}
 		if a.dryRun {
 			return usageError(fmt.Errorf("release scan is already read-only in GitLab; omit --dry-run to generate the local YAML draft"))
+		}
+		if err := release.ValidateMetadata(release.Metadata{Environment: environment, DateTime: releaseDateTime}); err != nil {
+			return usageError(fmt.Errorf("--release-date-time: %w", err))
 		}
 		targetCount := 0
 		for _, target := range []string{options.To, options.ToBranch, options.ToCommit} {
@@ -211,11 +217,17 @@ func (a *app) releaseScan() *cobra.Command {
 		runJobs(cmd.Context(), jobs, workers, timeout)
 		document := releaseDocument{
 			SchemaVersion: 1,
-			Release:       releaseMetadata{Title: "Release " + version, Version: version, Date: started.Format("2006-01-02"), Summary: "", Draft: true, From: options.From, To: target},
+			Release:       releaseMetadata{Title: "Release " + version, Version: version, Environment: environment, DateTime: releaseDateTime, Summary: "", Draft: true, From: options.From, To: target},
 			Scan:          releaseScanMetadata{StartedAt: started.UTC().Format(time.RFC3339Nano), FinishedAt: time.Now().UTC().Format(time.RFC3339Nano), Concurrency: workers, Timeout: timeout.String(), Total: len(components)},
-			Components:    components, UpgradeNotes: []string{}, KnownIssues: []string{},
+			Changes:       []release.Change{{ID: 1}},
+			Components:    []release.Component{}, ScanResults: []release.RepositoryScanResult{}, UpgradeNotes: []string{}, KnownIssues: []string{},
 		}
 		for _, component := range components {
+			if len(component.Commits) > 0 {
+				document.Components = append(document.Components, component)
+			} else {
+				document.ScanResults = append(document.ScanResults, release.RepositoryScanResult{Project: component.Project, Status: component.Status, Error: component.Error})
+			}
 			switch component.Status {
 			case "changed":
 				document.Scan.Changed++
@@ -279,12 +291,16 @@ func reserveReleaseOutput(path string) (*os.File, error) {
 }
 
 func writeReleaseDocument(file *os.File, document releaseDocument) error {
-	_, headerErr := io.WriteString(file, "# Draft release notes generated from GitLab commit metadata.\n# Edit and enrich each commit entry, then add the release summary, upgrade notes, and known issues.\n# Failed components are incomplete scans, not evidence of an empty commit range.\n")
+	_, headerErr := io.WriteString(file, "# Draft release notes generated from GitLab commit metadata.\n# Review and fill commit fields under authors; each author includes commits from all repositories.\n# Each commit's project links to the repository provenance in components.\n# Set release.environment and release.date_time (RFC3339 with timezone) for the release.\n# Fill the blank starter change, or remove it and use changes: [] when no change is needed.\n# Copy the change entry for additional changes and give each one a unique positive ID.\n# For breaking changes, explain the impact and required actions in breaking_notes.\n# Change request and incident IDs belong to the release-wide change, not individual commits.\n# Link commits with change_id: ID (or null when unassigned), then complete the release summary and notes.\n# scan_results holds compact unchanged/failed outcomes.\n# Failed scans are incomplete, not evidence of an empty commit range.\n")
 	encoder := yaml.NewEncoder(file)
 	encoder.SetIndent(2)
 	var encodeErr error
 	if headerErr == nil {
-		encodeErr = encoder.Encode(document)
+		var review *yaml.Node
+		review, encodeErr = releaseReviewYAML(document)
+		if encodeErr == nil {
+			encodeErr = encoder.Encode(review)
+		}
 	}
 	encoderErr := encoder.Close()
 	var syncErr error

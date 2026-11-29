@@ -24,6 +24,7 @@ var releaseGroupingChoices = []struct {
 	{release.GroupIncident, "Incident"},
 	{release.GroupRemarks, "Remarks (exact matches)"},
 	{release.GroupAuthor, "Author"},
+	{release.GroupChange, "Change"},
 }
 
 func (a *app) releaseRender() *cobra.Command {
@@ -38,7 +39,7 @@ func (a *app) releaseRender() *cobra.Command {
 	f.StringArrayVar(&inputs, "input", nil, "Release .yaml/.yml file relative to working_directory (repeatable; bypasses picker)")
 	f.StringVar(&output, "output", "", "New .html file for one input, relative to working_directory (exclusive with --output-dir)")
 	f.StringVar(&outputDirectory, "output-dir", "", "Shared HTML destination relative to working_directory (default: release-notes/html)")
-	f.StringVar(&groupBy, "group-by", string(release.GroupRepository), "Initial grouping for all files: repository, change-request, incident, remarks, or author")
+	f.StringVar(&groupBy, "group-by", string(release.GroupRepository), "Initial grouping for all files: repository, change-request, incident, remarks, author, or change")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if a.format != "text" && a.format != "json" {
 			return usageError(fmt.Errorf("--format must be text or json"))
@@ -47,7 +48,7 @@ func (a *app) releaseRender() *cobra.Command {
 			return usageError(fmt.Errorf("release render is local; omit --dry-run to generate HTML files"))
 		}
 		if changed(cmd, "group-by") && strings.TrimSpace(groupBy) == "" {
-			return usageError(fmt.Errorf("--group-by must be repository, change-request, incident, remarks, or author"))
+			return usageError(fmt.Errorf("--group-by must be repository, change-request, incident, remarks, author, or change"))
 		}
 		grouping, err := release.ParseGroupBy(groupBy)
 		if err != nil {
@@ -246,7 +247,7 @@ func (a *app) promptReleaseGrouping(ctx context.Context) (release.GroupBy, error
 		fmt.Fprintf(a.options.Err, "  %d) %s\n", i+1, label)
 	}
 	for {
-		answer, err := a.prompt.line(ctx, "Choose [1-5, default 1]")
+		answer, err := a.prompt.line(ctx, fmt.Sprintf("Choose [1-%d, default 1]", len(releaseGroupingChoices)))
 		if err != nil {
 			return "", err
 		}
@@ -257,6 +258,6 @@ func (a *app) promptReleaseGrouping(ctx context.Context) (release.GroupBy, error
 		if err == nil && index >= 1 && index <= len(releaseGroupingChoices) {
 			return releaseGroupingChoices[index-1].key, nil
 		}
-		fmt.Fprintln(a.options.Err, "Enter a number from 1 to 5, or press Enter for Repository.")
+		fmt.Fprintf(a.options.Err, "Enter a number from 1 to %d, or press Enter for Repository.\n", len(releaseGroupingChoices))
 	}
 }

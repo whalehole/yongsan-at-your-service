@@ -37,14 +37,28 @@ type Component struct {
 	Duration   string   `yaml:"duration,omitempty" json:"duration,omitempty"`
 }
 
+// Change is an editable release-wide change that can span repositories. ID is a
+// stable positive identifier used by Commit.Change within the same document.
+type Change struct {
+	ID            int64  `yaml:"id" json:"id"`
+	Description   string `yaml:"description" json:"description"`
+	Breaking      bool   `yaml:"breaking" json:"breaking"`
+	BreakingNotes string `yaml:"breaking_notes" json:"breaking_notes"`
+	ChangeRequest *int64 `yaml:"change_request" json:"change_request"`
+	Incident      *int64 `yaml:"incident" json:"incident"`
+}
+
 type Commit struct {
 	SHA   string `yaml:"sha" json:"sha"`
 	Title string `yaml:"title" json:"title"`
 	// Remarks is a high-level description for the user to complete.
 	Remarks string `yaml:"remarks" json:"remarks"`
-	// Keep unfilled external IDs visible as null placeholders in draft output.
-	ChangeRequest *int64 `yaml:"change_request" json:"change_request"`
-	Incident      *int64 `yaml:"incident" json:"incident"`
+	// Change optionally links the commit to one release-wide change.
+	Change *int64 `yaml:"change_id" json:"change_id"`
+	// Legacy commit-level event IDs remain readable for older release drafts.
+	// New scans put these annotations on release-wide changes instead.
+	ChangeRequest *int64 `yaml:"change_request,omitempty" json:"change_request,omitempty"`
+	Incident      *int64 `yaml:"incident,omitempty" json:"incident,omitempty"`
 	Message       string `yaml:"message,omitempty" json:"message,omitempty"`
 	Author        string `yaml:"author,omitempty" json:"author,omitempty"`
 	CommittedAt   string `yaml:"committed_at,omitempty" json:"committed_at,omitempty"`

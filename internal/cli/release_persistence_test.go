@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -22,14 +23,18 @@ func TestCanceledReleaseScanWritesEverySelectedComponent(t *testing.T) {
 		t.Fatalf("canceled scan error=%v requests=%d", err, fixture.requests.Load())
 	}
 	draft := readReleaseDraft(t, "canceled.yaml")
-	if draft.Scan.Failed != 2 || len(draft.Components) != 2 {
+	if draft.Scan.Failed != 2 || len(draft.Components) != 0 || len(draft.ScanResults) != 2 {
 		t.Fatalf("canceled components were lost: %#v", draft)
 	}
 	for i, project := range []string{"group/first", "group/queued"} {
-		component := draft.Components[i]
-		if component.Project != project || component.Status != "failed" || component.FromRef != "2.2.7" || component.ToRef != "2.2.8" || !strings.Contains(component.Error, "context canceled") {
+		component := draft.ScanResults[i]
+		if component.Project != project || component.Status != "failed" || !strings.Contains(component.Error, "context canceled") {
 			t.Fatalf("canceled component lacks identity or outcome: %#v", component)
 		}
+	}
+	var results []releaseComponentProbe
+	if err := json.Unmarshal(stdout.Bytes(), &results); err != nil || len(results) != 2 || results[0].FromRef != "2.2.7" || results[0].ToRef != "2.2.8" {
+		t.Fatalf("terminal results lost canceled scan provenance: %s (%v)", stdout.String(), err)
 	}
 }
 

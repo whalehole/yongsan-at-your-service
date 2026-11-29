@@ -117,7 +117,7 @@ func TestReleaseRenderUsesEditedYAMLWithoutConfigurationOrCredentials(t *testing
 func TestReleaseRenderSupportsEveryInitialGroupingAndPreservesExistingOutput(t *testing.T) {
 	workingDirectory(t)
 	writeRenderFixture(t, "release.yaml")
-	for _, group := range []string{"repository", "change-request", "incident", "remarks", "author"} {
+	for _, group := range []string{"repository", "change-request", "incident", "remarks", "author", "change"} {
 		out, _, err := executeTest([]string{"release", "render", "--input", "release.yaml", "--output", group + ".html", "--group-by", group, "--format", "json"}, "", false)
 		var result struct {
 			GroupBy string `json:"group_by"`
@@ -152,6 +152,7 @@ func TestReleaseRenderInteractiveCommandAndRootMenuWithoutConfig(t *testing.T) {
 	}{
 		{name: "direct accepts default", args: []string{"release", "render", "--format", "json"}, input: " \n\n\n", group: "repository"},
 		{name: "root chooses remarks", args: []string{"--format", "json"}, input: "8\n \n4\n\n", group: "remarks"},
+		{name: "root chooses change", args: []string{"--format", "json"}, input: "8\n \n6\n\n", group: "change"},
 		{name: "explicit options bypass prompts", args: []string{"release", "render", "--input", "release.yaml", "--group-by", "author", "--output", "release.html", "--format", "json"}, group: "author"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

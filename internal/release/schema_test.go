@@ -10,7 +10,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func TestComponentSerializesOnlyOneEditableCommitList(t *testing.T) {
+func TestComponentSerializesCommitListWithoutRepositoryLocalChanges(t *testing.T) {
 	for _, status := range []string{"changed", "unchanged", "failed"} {
 		t.Run(status, func(t *testing.T) {
 			source := newFakeSource()
@@ -43,7 +43,7 @@ func TestComponentSerializesOnlyOneEditableCommitList(t *testing.T) {
 					t.Fatalf("%s serialization: %v", format, err)
 				}
 				if _, exists := document["changes"]; exists {
-					t.Errorf("%s generated a second editable changes list: %s", format, data)
+					t.Errorf("%s put release-wide changes inside a component: %s", format, data)
 				}
 				commits, ok := document["commits"].([]any)
 				if !ok || len(commits) != len(component.Commits) {

@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"io"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -22,11 +23,19 @@ type htmlGrouping struct {
 type htmlRepository struct {
 	Component
 	Label, Class string
+	Compact      bool
+}
+
+type htmlChange struct {
+	Change
+	Commits      int
+	Repositories []string
 }
 
 type htmlStatistics struct {
 	Repositories, Commits, ChangeRequests, Incidents int
 	Changed, Unchanged, Failed                       int
+	BreakingChanges                                  int
 }
 
 // RenderHTML produces a standalone release document. All input text is escaped;
@@ -36,11 +45,16 @@ func RenderHTML(writer io.Writer, document Document, by GroupBy) error {
 	if err != nil {
 		return err
 	}
+	document, err = NormalizeChanges(document)
+	if err != nil {
+		return err
+	}
 	data := struct {
 		Document
 		Title, InitialLabel string
 		Views               []htmlGrouping
 		Repositories        []htmlRepository
+		ChangeOverview      []htmlChange
 		Stats               htmlStatistics
 	}{Document: document, Title: document.Release.Title}
 	if data.Title == "" {
@@ -50,9 +64,26 @@ func RenderHTML(writer io.Writer, document Document, by GroupBy) error {
 		}
 	}
 	changeRequests, incidents := map[int64]bool{}, map[int64]bool{}
-	data.Stats.Repositories = len(document.Components)
-	for _, component := range document.Components {
-		repository := htmlRepository{Component: component}
+	changeIndices := make(map[int64]int, len(document.Changes))
+	changeRepositories := make(map[int64]map[string]bool, len(document.Changes))
+	for i, change := range document.Changes {
+		changeIndices[change.ID] = i
+		changeRepositories[change.ID] = map[string]bool{}
+		data.ChangeOverview = append(data.ChangeOverview, htmlChange{Change: change})
+		if change.Breaking {
+			data.Stats.BreakingChanges++
+		}
+		if change.ChangeRequest != nil {
+			changeRequests[*change.ChangeRequest] = true
+		}
+		if change.Incident != nil {
+			incidents[*change.Incident] = true
+		}
+	}
+	repositoryResults := document.RepositoryResults()
+	data.Stats.Repositories = len(repositoryResults)
+	for i, component := range repositoryResults {
+		repository := htmlRepository{Component: component, Compact: i >= len(document.Components)}
 		switch component.Status {
 		case "changed":
 			data.Stats.Changed++
@@ -67,13 +98,24 @@ func RenderHTML(writer io.Writer, document Document, by GroupBy) error {
 		data.Repositories = append(data.Repositories, repository)
 		data.Stats.Commits += len(component.Commits)
 		for _, commit := range component.Commits {
-			if commit.ChangeRequest != nil {
+			if commit.Change != nil {
+				index := changeIndices[*commit.Change]
+				data.ChangeOverview[index].Commits++
+				if !changeRepositories[*commit.Change][component.Project] {
+					changeRepositories[*commit.Change][component.Project] = true
+					data.ChangeOverview[index].Repositories = append(data.ChangeOverview[index].Repositories, component.Project)
+				}
+			}
+			if commit.Change == nil && commit.ChangeRequest != nil {
 				changeRequests[*commit.ChangeRequest] = true
 			}
-			if commit.Incident != nil {
+			if commit.Change == nil && commit.Incident != nil {
 				incidents[*commit.Incident] = true
 			}
 		}
+	}
+	for i := range data.ChangeOverview {
+		sort.Strings(data.ChangeOverview[i].Repositories)
 	}
 	data.Stats.ChangeRequests, data.Stats.Incidents = len(changeRequests), len(incidents)
 	for _, view := range []struct {
@@ -82,6 +124,7 @@ func RenderHTML(writer io.Writer, document Document, by GroupBy) error {
 	}{
 		{GroupRepository, "Repository"}, {GroupChangeRequest, "Change request"},
 		{GroupIncident, "Incident"}, {GroupRemarks, "Remarks"}, {GroupAuthor, "Author"},
+		{GroupChange, "Change"},
 	} {
 		selected := view.by == by
 		if selected {
@@ -105,6 +148,7 @@ func safeCommitURL(value string) string {
 
 var releaseHTMLTemplate = template.Must(template.New("release-notes").Funcs(template.FuncMap{
 	"safeURL": safeCommitURL,
+	"hasText": func(value string) bool { return strings.TrimSpace(value) != "" },
 	"shortSHA": func(value string) string {
 		if len(value) > 12 {
 			return value[:12]

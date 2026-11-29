@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yongsan/yongsan-at-your-service/internal/release"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -22,21 +23,15 @@ const releaseToSHA = "2222222222222222222222222222222222222222"
 const releaseFeatureSHA = "3333333333333333333333333333333333333333"
 
 type releaseComponentProbe struct {
-	Project    string `yaml:"project" json:"project"`
-	FromRef    string `yaml:"from_ref" json:"from_ref"`
-	ToRef      string `yaml:"to_ref" json:"to_ref"`
-	FromCommit string `yaml:"from_commit" json:"from_commit"`
-	ToCommit   string `yaml:"to_commit" json:"to_commit"`
-	ToKind     string `yaml:"to_kind" json:"to_kind"`
-	Status     string `yaml:"status" json:"status"`
-	Error      string `yaml:"error" json:"error"`
-	Commits    []struct {
-		SHA     string `yaml:"sha" json:"sha"`
-		Title   string `yaml:"title" json:"title"`
-		Message string `yaml:"message" json:"message"`
-		Author  string `yaml:"author" json:"author"`
-		URL     string `yaml:"url" json:"url"`
-	} `yaml:"commits" json:"commits"`
+	Project    string           `yaml:"project" json:"project"`
+	FromRef    string           `yaml:"from_ref" json:"from_ref"`
+	ToRef      string           `yaml:"to_ref" json:"to_ref"`
+	FromCommit string           `yaml:"from_commit" json:"from_commit"`
+	ToCommit   string           `yaml:"to_commit" json:"to_commit"`
+	ToKind     string           `yaml:"to_kind" json:"to_kind"`
+	Status     string           `yaml:"status" json:"status"`
+	Error      string           `yaml:"error" json:"error"`
+	Commits    []release.Commit `yaml:"commits" json:"commits"`
 }
 
 type releaseDraftProbe struct {
@@ -58,9 +53,15 @@ type releaseDraftProbe struct {
 		Unchanged   int       `yaml:"unchanged"`
 		Failed      int       `yaml:"failed"`
 	} `yaml:"scan"`
-	Components   []releaseComponentProbe `yaml:"components"`
-	UpgradeNotes []string                `yaml:"upgrade_notes"`
-	KnownIssues  []string                `yaml:"known_issues"`
+	Authors     []release.AuthorGroup   `yaml:"authors"`
+	Components  []releaseComponentProbe `yaml:"components"`
+	ScanResults []struct {
+		Project string `yaml:"project"`
+		Status  string `yaml:"status"`
+		Error   string `yaml:"error"`
+	} `yaml:"scan_results"`
+	UpgradeNotes []string `yaml:"upgrade_notes"`
+	KnownIssues  []string `yaml:"known_issues"`
 }
 
 type releaseScanFixture struct {
@@ -139,6 +140,25 @@ func readReleaseDraft(t *testing.T, path string) releaseDraftProbe {
 	if err := yaml.Unmarshal(data, &draft); err != nil {
 		t.Fatalf("release draft is not valid YAML: %v\n%s", err, data)
 	}
+	// Rejoin the review layout for the existing provenance assertions. Drafts
+	// deliberately retain a blank starter change, so they are not render-ready.
+	for _, group := range draft.Authors {
+		for _, entry := range group.Commits {
+			found := false
+			for i := range draft.Components {
+				if draft.Components[i].Project == entry.Project {
+					commit := entry.Commit
+					commit.Author = group.Author
+					draft.Components[i].Commits = append(draft.Components[i].Commits, commit)
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("author commit has no component provenance: %+v", entry)
+			}
+		}
+	}
 	if strings.Contains(string(data), "test-token") {
 		t.Error("release draft contains the GitLab authentication token")
 	}
@@ -152,16 +172,38 @@ func readReleaseDraft(t *testing.T, path string) releaseDraftProbe {
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		t.Fatal(err)
 	}
+	if changes, ok := document["changes"].([]any); !ok || len(changes) != 1 {
+		t.Errorf("scan must expose one blank release-wide starter change for editing: %#v", document["changes"])
+	} else if starter, ok := changes[0].(map[string]any); !ok || starter["id"] != 1 || starter["description"] != "" || starter["breaking"] != false || starter["breaking_notes"] != "" {
+		t.Errorf("starter change does not expose its complete editable template: %#v", changes[0])
+	} else {
+		for _, field := range []string{"change_request", "incident"} {
+			if value, exists := starter[field]; !exists || value != nil {
+				t.Errorf("change template must expose empty %s: %#v", field, starter)
+			}
+		}
+	}
 	for _, item := range document["components"].([]any) {
 		component := item.(map[string]any)
 		if _, exists := component["changes"]; exists {
 			t.Error("release draft duplicates the editable commits list in a changes section")
 		}
-		for _, item := range component["commits"].([]any) {
+		if _, exists := component["commits"]; exists {
+			t.Error("release draft duplicates the author review commits in components")
+		}
+	}
+	for _, item := range document["authors"].([]any) {
+		group := item.(map[string]any)
+		for _, item := range group["commits"].([]any) {
 			commit := item.(map[string]any)
-			for _, field := range []string{"change_request", "incident"} {
+			for _, field := range []string{"change_id"} {
 				if value, exists := commit[field]; !exists || value != nil {
 					t.Errorf("commit must retain an empty %s field for editing: %#v", field, commit)
+				}
+			}
+			for _, field := range []string{"change", "change_request", "incident", "author"} {
+				if _, exists := commit[field]; exists {
+					t.Errorf("new commit templates must not emit legacy %s: %#v", field, commit)
 				}
 			}
 		}
@@ -189,8 +231,8 @@ func TestReleaseScanWritesOneEditableCommitListWithOrderedProvenance(t *testing.
 	if draft.Scan.Concurrency != 1 || draft.Scan.Timeout != "12s" || draft.Scan.Total != 2 || draft.Scan.Changed != 1 || draft.Scan.Unchanged != 1 || draft.Scan.Failed != 0 || draft.Scan.StartedAt.IsZero() || draft.Scan.FinishedAt.Before(draft.Scan.StartedAt) {
 		t.Fatalf("scan metadata=%#v", draft.Scan)
 	}
-	if len(draft.Components) != 2 || draft.Components[0].Project != "group/changed" || draft.Components[1].Project != "group/unchanged" || draft.Components[1].Status != "unchanged" {
-		t.Fatalf("components lost order or unchanged repository: %#v", draft.Components)
+	if len(draft.Components) != 1 || draft.Components[0].Project != "group/changed" || len(draft.ScanResults) != 1 || draft.ScanResults[0].Project != "group/unchanged" || draft.ScanResults[0].Status != "unchanged" {
+		t.Fatalf("changed components and compact scan results were not partitioned: %#v", draft)
 	}
 	changed := draft.Components[0]
 	if changed.FromRef != "2.2.7" || changed.ToRef != "2.2.8" || changed.FromCommit != releaseFromSHA || changed.ToCommit != releaseToSHA || changed.ToKind != "tag" || len(changed.Commits) != 2 {
@@ -233,15 +275,11 @@ func TestReleaseScanEmptyCommitRangeIsUnchangedWithDifferentResolvedSHAs(t *test
 		t.Fatal(err)
 	}
 	draft := readReleaseDraft(t, "empty-range.yaml")
-	if len(draft.Components) != 1 || draft.Scan.Unchanged != 1 || draft.Scan.Failed != 0 {
+	if len(draft.Components) != 0 || len(draft.ScanResults) != 1 || draft.ScanResults[0].Project != "group/rollback" || draft.ScanResults[0].Status != "unchanged" || draft.Scan.Unchanged != 1 || draft.Scan.Failed != 0 {
 		t.Fatalf("empty target-only commit set was not a successful unchanged component: %#v", draft)
 	}
-	component := draft.Components[0]
-	if component.FromCommit != releaseFromSHA || component.ToCommit != releaseToSHA || component.Status != "unchanged" || component.Error != "" || len(component.Commits) != 0 || f.commitListings.Load() != 1 {
-		t.Fatalf("unchanged status depends on new commits, not matching endpoints: %#v", component)
-	}
 	var results []releaseComponentProbe
-	if err := json.Unmarshal([]byte(output), &results); err != nil || len(results) != 1 || results[0].Status != "unchanged" || len(results[0].Commits) != 0 {
+	if err := json.Unmarshal([]byte(output), &results); err != nil || len(results) != 1 || results[0].Status != "unchanged" || len(results[0].Commits) != 0 || results[0].FromCommit != releaseFromSHA || results[0].ToCommit != releaseToSHA || results[0].Error != "" || f.commitListings.Load() != 1 {
 		t.Fatalf("empty commit-range JSON=%s error=%v", output, err)
 	}
 }
@@ -293,16 +331,16 @@ func TestReleaseScanPreservesMissingTagAndAccessFailuresInPartialDraft(t *testin
 		t.Fatalf("error=%v", err)
 	}
 	draft := readReleaseDraft(t, "partial.yaml")
-	if draft.Scan.Total != 3 || draft.Scan.Changed != 1 || draft.Scan.Failed != 2 || len(draft.Components) != 3 {
+	if draft.Scan.Total != 3 || draft.Scan.Changed != 1 || draft.Scan.Failed != 2 || len(draft.Components) != 1 || len(draft.ScanResults) != 2 {
 		t.Fatalf("partial draft summary=%#v", draft)
 	}
-	for i, project := range []string{"group/changed", "group/missing", "group/denied"} {
-		if draft.Components[i].Project != project {
-			t.Fatalf("partial draft lost input order: %#v", draft.Components)
+	for i, project := range []string{"group/missing", "group/denied"} {
+		if draft.ScanResults[i].Project != project {
+			t.Fatalf("partial draft lost compact result order: %#v", draft.ScanResults)
 		}
 	}
-	if draft.Components[0].Status != "changed" || draft.Components[1].Status != "failed" || !strings.Contains(draft.Components[1].Error, "404") || draft.Components[2].Status != "failed" || !strings.Contains(draft.Components[2].Error, "403") {
-		t.Fatalf("missing or inaccessible tags were not failures: %#v", draft.Components)
+	if draft.Components[0].Status != "changed" || draft.ScanResults[0].Status != "failed" || !strings.Contains(draft.ScanResults[0].Error, "404") || draft.ScanResults[1].Status != "failed" || !strings.Contains(draft.ScanResults[1].Error, "403") {
+		t.Fatalf("missing or inaccessible tags were not failures: %#v", draft)
 	}
 	var results []releaseComponentProbe
 	if err := json.Unmarshal([]byte(output), &results); err != nil || len(results) != 3 || results[1].Status != "failed" || results[2].Status != "failed" {
