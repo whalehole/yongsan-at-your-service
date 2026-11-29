@@ -100,7 +100,7 @@ func reserveSaveRunDirectory(parent string, started time.Time) (string, string, 
 }
 
 func (o *imageSaveOptions) bind(cmd *cobra.Command) {
-	cmd.Flags().BoolVar(&o.enabled, "save", false, "Save each successfully built Docker image as a .tar archive")
+	cmd.Flags().BoolVar(&o.enabled, "save", false, "Save each successfully built or reused Docker image as a .tar archive")
 	cmd.Flags().StringVar(&o.directory, "save-dir", "images", "Parent directory for timestamped image archive batches (requires --save or answering yes)")
 }
 

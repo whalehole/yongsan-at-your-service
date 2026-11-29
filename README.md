@@ -514,18 +514,34 @@ Both build commands accept:
 | `--build-arg KEY=VALUE` | Build argument; repeatable, with later values winning for the same key |
 | `--no-cache[=true\|false]` | Disable or enable Docker build-cache reuse |
 | `--pull[=true\|false]` | Control refreshing referenced base images |
-| `--save[=true\|false]` | Save each successfully built image as a Docker `.tar` archive; default `false` |
+| `--overwrite-images[=true\|false]` | Build over an existing exact local image name/tag; default `true`; `false` reuses that image |
+| `--save[=true\|false]` | Save each built or reused image as a Docker `.tar` archive; default `false` |
 | `--save-dir PATH` | Parent directory for image archive batches; default `images/` under the working directory; does not enable saving by itself |
 
 On batch builds, explicit build flags apply to every selected entry. Build arguments are ordinary build configuration, not a mechanism for supplying secrets.
 
-### Save built images
+### Reuse existing local images
 
-Use `--save` on either build command to run `docker save` immediately after each successful build:
+`--overwrite-images` defaults to `true`, preserving the normal build behavior. Set it to `false` to reuse a local image when its complete repository name and tag exactly match the final output name, including any registry or namespace prefix:
+
+```bash
+yas build one --project my-group/service-a --tag v1.2.0 --overwrite-images=false
+yas build batch --tag v1.2.0 --overwrite-images=false
+```
+
+The Git source reference is still resolved. If the local image exists, the job skips source-archive download and Docker build and records the reused image's full `image_id`. Matching checks the local name/tag only; it does not verify that the image contents correspond to the selected commit. If no matching image exists, the job builds normally.
+
+Interactive builds ask once per invocation, after the save prompt, `Overwrite local images with the exact same name and tag? [Y/n]`. Enter or `yes` keeps overwriting enabled. An explicit `--overwrite-images` or `--overwrite-images=false` bypasses this prompt. This is a command-line setting, with no configuration-file field.
+
+With `--dry-run --overwrite-images=false`, Docker is not invoked to check local image existence. The result describes the conditional plan: reuse the exact image if present, otherwise build it.
+
+### Save built or reused images
+
+Use `--save` on either build command to run `docker save` after a successful build or reuse of an existing image:
 
 ```bash
 yas build one --project my-group/service-a --tag v1.2.0 --save
-yas build batch --tag v1.2.0 --save --save-dir ./release-images
+yas build batch --tag v1.2.0 --overwrite-images=false --save --save-dir ./release-images
 # Load a saved archive into another Docker daemon:
 docker load --input /path/to/release-images/20261125T093000.123456789Z/service-a_v1.2.0.tar
 ```
@@ -546,17 +562,17 @@ images/
 
 Archive filenames follow the application's portable `<image>_<tag>.tar` convention. The image component is the final repository basename, excluding any registry or namespace; for example `registry.example.com/team/service-a:v1.2.0` becomes `service-a_v1.2.0.tar`. The filenames have no random suffix; Docker itself does not mandate a `.tar` filename convention. Image tags, including registry and namespace prefixes, are retained inside the archive for `docker load`.
 
-The batch directory is created only when the first successful build reaches the save step, so disabled saves, dry runs, and runs where every build fails create no archive directory. Missing parent directories are created as needed, and existing files are never overwritten. Two selected images that map to the same archive filename cause one job to fail before its Docker build; choose distinct image basenames or tags to resolve the collision. The built image stays in the current Docker daemon; saving does not push it to a registry. The default `./images/` directory is ignored by Git in this repository.
+The batch directory is created only when the first built or reused image reaches the save step, so disabled saves, dry runs, and runs where every job fails before saving create no archive directory. Missing parent directories are created as needed, and existing files are never overwritten. Two selected images that map to the same archive filename cause one job to fail before its Docker build; choose distinct image basenames or tags to resolve the collision. Saving does not remove the image from Docker or push it to a registry. The default `./images/` directory is ignored by Git in this repository.
 
-Each save runs within its repository job's existing timeout and concurrency slot. Failed builds do not attempt a save. If saving fails or is canceled, the incomplete archive is removed and the overall job fails, while the successful build is recorded separately and its local image remains available. Other batch jobs continue normally.
+Each save runs within its repository job's existing timeout and concurrency slot. Failed builds do not attempt a save. A reused image is still exported when `--save` is enabled. If saving fails or is canceled, the incomplete archive is removed and the overall job fails, while the build or reuse outcome is recorded separately. YAS does not remove the image. Other batch jobs continue normally.
 
-Text results include save status and archive paths. JSON adds `build_status`, `save_status`, `archive`, and `save_error` when applicable, plus `batch_id` and the absolute `archive_directory` once the batch directory exists. Batch HTML reports show the archive batch ID and directory, build and save outcomes separately, save totals, archive paths, and save errors. A successful requested build-and-save workflow retains overall status `built`; failure in either stage produces `failed`.
+Text results include save status and archive paths. JSON adds `build_status`, `save_status`, `archive`, and `save_error` when applicable, plus `batch_id` and the absolute `archive_directory` once the batch directory exists. Batch HTML reports show the archive batch ID and directory, build and save outcomes separately, save totals, archive paths, and save errors. A successful requested build-and-save workflow retains overall status `built`. Reuse records `build_status: skipped` and overall status `skipped`, including when its requested export succeeds with `save_status: saved`. An export failure records overall status `failed` and `save_status: failed`, while preserving `build_status: skipped` for the reused image.
 
 `--dry-run --save` marks the build and save as planned without invoking Docker, creating the archive directory, or writing archives. Source resolution still contacts GitLab as described under dry runs.
 
 ### Source downloads and build environment
 
-The application resolves the supplied commit or Git tag to a full commit SHA, requests that SHA's GitLab source archive, and builds from a temporary directory. A subdirectory context requests only that repository subdirectory. No repository history is cloned, and no `.git` directory is supplied. Temporary source files are removed after success, failure, or cancellation.
+The application resolves the supplied commit or Git tag to a full commit SHA. When a build is required, it requests that SHA's GitLab source archive and builds from a temporary directory. A subdirectory context requests only that repository subdirectory. No repository history is cloned, and no `.git` directory is supplied. Temporary source files are removed after success, failure, or cancellation.
 
 Docker reads `.dockerignore` from the selected build context according to its normal rules. These rules affect what Docker receives; they do not filter the files downloaded in the GitLab archive.
 
@@ -908,7 +924,7 @@ Each report includes:
 - Total, passed, failed, skipped, and planned counts; repository listings instead show checked, matched, absent, and failed counts.
 - One row per selected job in configuration or inventory order, showing its outcome, exact status, source reference, commit title beside the full resolved SHA when available, destination tag or image, duration, and failure details. A missing commit title is shown as unavailable and does not change the operation's outcome. Builds also show separate build/save outcomes, archive paths, and save errors when saving is requested. Docker image-deletion rows identify the image reference and snapshotted image ID.
 
-`created`, `deleted`, and `built` count as **passed**. `skipped` and `planned` remain separate: a skipped job made no change, and a planned dry-run job did not execute the operation. Dry-run reports describe the checks performed and do not prove that a later build or tag write will succeed. Reports contain result details rather than raw Docker logs, configuration contents, environment variables, command-line arguments, or build arguments.
+`created`, `deleted`, and `built` count as **passed**. `skipped` and `planned` remain separate: a skipped main operation did not run, although a reused Docker image can still be exported when requested, and a planned dry-run job did not execute the operation. Dry-run reports describe the checks performed and do not prove that a later build or tag write will succeed. Reports contain result details rather than raw Docker logs, configuration contents, environment variables, command-line arguments, or build arguments.
 
 ```bash
 # Save automatically in the working directory's reports/ folder:
@@ -962,7 +978,7 @@ JSON results go to standard output as an array. Prompts, errors, and labeled Doc
 
 For tag deletion, a missing-tag response is reported as `skipped` only after the repository is confirmed accessible; the explanation names the absent tag and repository. If verification fails after the initial tag lookup, the job is `failed` because absence cannot be confirmed, and no deletion was attempted. If verification fails after a deletion request returned `404`, the message states that the request was sent and its result is unconfirmed. A denial while looking up a tag is distinguished from a denial of the deletion request itself. Access denial can involve repository permissions, token permissions, or protected-tag rules; the error does not assume which rule caused it. Other unconfirmed write outcomes also preserve uncertainty instead of claiming that no change occurred. Failures before the build workflow begins mark the build as `not-run`; Docker command failures identify the image, command, and exit code and refer to the labeled Docker logs for details.
 
-Jobs run through a bounded worker pool. A repository failure does not stop unrelated repositories, and a failed batch can have successful tags or images. There is no rollback. Re-running a tagging batch skips tags already pointing at the requested commit; successful Docker builds can replace an existing local image tag normally.
+Jobs run through a bounded worker pool. A repository failure does not stop unrelated repositories, and a failed batch can have successful tags or images. There is no rollback. Re-running a tagging batch skips tags already pointing at the requested commit; by default, successful Docker builds can replace an existing local image tag.
 
 The per-job timeout begins when a worker starts that job. It includes GitLab resolution, retry delays, source download/extraction, Docker builds, and requested image saves as applicable; queue waiting, configuration loading, and interactive prompts are outside this timeout. `Ctrl+C`/SIGINT and SIGTERM cancel outstanding work and running Docker commands. Already completed tags, images, and archives remain; temporary downloaded source and incomplete archives are cleaned up.
 

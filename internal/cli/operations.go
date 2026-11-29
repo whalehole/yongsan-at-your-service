@@ -9,6 +9,7 @@ import (
 
 	"github.com/yongsan/yongsan-at-your-service/internal/builder"
 	"github.com/yongsan/yongsan-at-your-service/internal/config"
+	"github.com/yongsan/yongsan-at-your-service/internal/dockerimage"
 	"github.com/yongsan/yongsan-at-your-service/internal/gitlab"
 )
 
@@ -69,7 +70,7 @@ func (a *app) tagJob(c *gitlab.Client, repo config.TagRepository) job {
 
 func boolValue(value *bool) bool { return value != nil && *value }
 
-func (a *app) buildJob(c *gitlab.Client, repo config.BuildRepository, save imageSaveOptions) job {
+func (a *app) buildJob(c *gitlab.Client, repo config.BuildRepository, save imageSaveOptions, skipExisting bool) job {
 	if save.enabled && save.run == nil {
 		save.run = &imageSaveRun{parent: save.directory, started: time.Now().UTC()}
 	}
@@ -148,31 +149,50 @@ func (a *app) buildJob(c *gitlab.Client, repo config.BuildRepository, save image
 			r.Status = "planned"
 			r.BuildStatus = "planned"
 			r.Message = fmt.Sprintf("Image %q would be built from repository %q; Docker was not executed (dry run).", r.Image, r.Project)
+			if skipExisting {
+				r.Message = fmt.Sprintf("Image %q would be built only if its exact local name and tag are absent; otherwise the existing image would be kept. Docker was not executed (dry run).", r.Image)
+			}
 			if save.enabled {
 				r.SaveStatus = "planned"
 			}
 			return r
 		}
+		reused := false
+		if skipExisting {
+			progress(ctx, r, "checking for the exact local Docker image name and tag")
+			image, found, lookupErr := (&dockerimage.Client{}).Find(ctx, r.Image)
+			if lookupErr != nil {
+				r.Error = fmt.Sprintf("Cannot check whether local image %q already exists: %v. The build was not attempted.", r.Image, lookupErr)
+				return r
+			}
+			if found {
+				reused = true
+				r.ImageID, r.BuildStatus = image.ID, "skipped"
+				progress(ctx, r, "keeping the existing local image; build skipped")
+			}
+		}
 		logs := &lineWriter{sinkMu: &a.logMu, out: a.options.Err, prefix: repo.Project + " -> " + r.Image}
 		b := &builder.Builder{Source: c, Output: logs, Progress: func(phase string) { progress(ctx, r, phase) }}
-		r.BuildStatus = "failed"
-		err = b.Build(ctx, builder.Options{
-			Project: repo.Project, Commit: sha, Context: repo.Context,
-			Dockerfile: repo.Dockerfile, Image: r.Image, BuildArgs: repo.BuildArgs,
-			NoCache: boolValue(repo.NoCache), Pull: boolValue(repo.Pull),
-		})
-		closeErr := logs.Close()
-		if err != nil {
-			r.Error = dockerFailureMessage(err, r.Image, "build")
-			return r
-		}
-		r.BuildStatus = "built"
-		if closeErr != nil {
-			r.Error = fmt.Sprintf("Image %q was built, but its log output could not be written: %v.", r.Image, closeErr)
-			if save.enabled {
-				r.Error += " Image saving was not attempted."
+		if !reused {
+			r.BuildStatus = "failed"
+			err = b.Build(ctx, builder.Options{
+				Project: repo.Project, Commit: sha, Context: repo.Context,
+				Dockerfile: repo.Dockerfile, Image: r.Image, BuildArgs: repo.BuildArgs,
+				NoCache: boolValue(repo.NoCache), Pull: boolValue(repo.Pull),
+			})
+			closeErr := logs.Close()
+			if err != nil {
+				r.Error = dockerFailureMessage(err, r.Image, "build")
+				return r
 			}
-			return r
+			r.BuildStatus = "built"
+			if closeErr != nil {
+				r.Error = fmt.Sprintf("Image %q was built, but its log output could not be written: %v.", r.Image, closeErr)
+				if save.enabled {
+					r.Error += " Image saving was not attempted."
+				}
+				return r
+			}
 		}
 		if save.enabled {
 			r.SaveStatus = "failed"
@@ -184,15 +204,27 @@ func (a *app) buildJob(c *gitlab.Client, repo config.BuildRepository, save image
 			closeErr := logs.Close()
 			if saveErr != nil {
 				r.SaveError = dockerFailureMessage(saveErr, r.Image, "save")
-				r.Error = r.SaveError + " The built image remains in Docker; no new completed archive was produced."
+				if reused {
+					r.Error = r.SaveError + " The build was skipped; no new completed archive was produced."
+				} else {
+					r.Error = r.SaveError + " The built image remains in Docker; no new completed archive was produced."
+				}
 				return r
 			}
 			r.Archive, r.SaveStatus = archive, "saved"
 			progress(ctx, r, "saved Docker image archive: "+archive)
 			if closeErr != nil {
-				r.Error = fmt.Sprintf("Image %q was built and saved to %q, but its log output could not be written: %v.", r.Image, r.Archive, closeErr)
+				r.Error = fmt.Sprintf("Image %q was saved to %q, but its log output could not be written: %v.", r.Image, r.Archive, closeErr)
 				return r
 			}
+		}
+		if reused {
+			r.Status = "skipped"
+			r.Message = fmt.Sprintf("Local image %q already exists with the exact name and tag; the build was skipped and the existing image was kept. Its source commit was not verified.", r.Image)
+			if save.enabled {
+				r.Message += fmt.Sprintf(" The existing image was saved to %q.", r.Archive)
+			}
+			return r
 		}
 		r.Status = "built"
 		r.Message = fmt.Sprintf("Image %q was built in the selected Docker daemon.", r.Image)

@@ -58,6 +58,31 @@ func (c *Client) List(ctx context.Context, filter Filter) ([]Image, error) {
 	return c.list(ctx, filter, "")
 }
 
+// Find looks up one explicitly tagged reference in the selected Docker daemon.
+// It never pulls from a registry, and namespace or tag-prefix matches do not
+// count as the requested reference.
+func (c *Client) Find(ctx context.Context, reference string) (Image, bool, error) {
+	action := fmt.Sprintf("look up Docker image reference %q", reference)
+	if err := ctx.Err(); err != nil {
+		return Image{}, false, fmt.Errorf("%s: %w", action, err)
+	}
+	if err := config.ValidateImage(reference); err != nil {
+		return Image{}, false, fmt.Errorf("%s: %w", action, err)
+	}
+	colon := strings.LastIndexByte(reference, ':')
+	images, err := c.list(ctx, Filter{Name: reference[:colon], Tag: reference[colon+1:]}, reference)
+	if err != nil {
+		return Image{}, false, fmt.Errorf("%s: %w", action, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return Image{}, false, fmt.Errorf("%s: %w", action, err)
+	}
+	if len(images) == 0 {
+		return Image{}, false, nil
+	}
+	return images[0], true, nil
+}
+
 func (c *Client) list(ctx context.Context, filter Filter, exactReference string) ([]Image, error) {
 	if err := filter.Validate(); err != nil {
 		return nil, err

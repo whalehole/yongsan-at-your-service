@@ -105,7 +105,7 @@ func writeResults(out io.Writer, format string, results []result) error {
 	counts := map[string]int{}
 	confirmedTags, incompleteTagLists := 0, 0
 	saveCounts := map[string]int{}
-	completedBuilds, requestedSaves := 0, 0
+	completedBuilds, skippedBuilds, requestedSaves := 0, 0, 0
 	for _, r := range results {
 		target := r.Tag
 		if r.Image != "" {
@@ -158,6 +158,8 @@ func writeResults(out io.Writer, format string, results []result) error {
 		}
 		if r.BuildStatus == "built" {
 			completedBuilds++
+		} else if r.BuildStatus == "skipped" {
+			skippedBuilds++
 		}
 		if r.Error != "" {
 			fmt.Fprintf(w, "  %s\n", r.Error)
@@ -185,6 +187,9 @@ func writeResults(out io.Writer, format string, results []result) error {
 	}
 	_, err := fmt.Fprintf(out, "\n%d total; %d created, %d deleted, %d built, %d skipped, %d planned, %d failed.\n",
 		len(results), counts["created"], counts["deleted"], counts["built"], counts["skipped"], counts["planned"], counts["failed"])
+	if err == nil && skippedBuilds > 0 {
+		_, err = fmt.Fprintf(out, "%d build(s) skipped; existing local images with the exact name and tag were kept.\n", skippedBuilds)
+	}
 	if err == nil && requestedSaves > 0 {
 		_, err = fmt.Fprintf(out, "%d image build(s) completed; Docker save: %d saved, %d failed, %d planned, %d not run.\n",
 			completedBuilds, saveCounts["saved"], saveCounts["failed"], saveCounts["planned"], saveCounts["not-run"])
