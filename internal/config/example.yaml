@@ -16,14 +16,19 @@ gitlab:
   insecure_skip_verify: false
   # Paste your GitLab access token here. Keep yas.yaml out of version control.
   token: ""
-  # Optional groups offered by the interactive single-repository flows.
-  # Leave empty to enter full project paths directly. A Skip choice is always offered.
+  # Optional for single-repository prompts; yas repo list requires at least one group.
+  # Single-repository flows also offer Skip to enter full project paths directly.
   groups: []
   # groups:
   #   - my-group
   #   - my-group/subgroup
   # Alternatively, leave token empty and set this environment variable.
   # token_env: GITLAB_TOKEN
+
+# Optional worker count for yas repo list; --concurrency overrides this value.
+# Each worker handles one repository, including its accompanying-tag checks.
+repo_list:
+  concurrency: 8
 
 # This list is independent of building.repositories and release.repositories.
 # Choose the shared branch at runtime: yas tag batch --branch release/1.2

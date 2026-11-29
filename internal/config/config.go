@@ -21,6 +21,7 @@ import (
 const Filename = "yas.yaml"
 
 const DefaultImageDeletionConcurrency = 4
+const DefaultRepoListConcurrency = 8
 
 // Example is the starter configuration written by yas config init.
 //
@@ -32,6 +33,7 @@ type Config struct {
 	WorkingDirectory string              `yaml:"working_directory"`
 	Reports          ReportsConfig       `yaml:"reports"`
 	GitLab           GitLabConfig        `yaml:"gitlab"`
+	RepoList         RepoListConfig      `yaml:"repo_list"`
 	Tagging          TaggingConfig       `yaml:"tagging"`
 	Building         BuildingConfig      `yaml:"building"`
 	ImageDeletion    ImageDeletionConfig `yaml:"image_deletion"`
@@ -47,6 +49,10 @@ type GitLabConfig struct {
 }
 
 type ImageDeletionConfig struct {
+	Concurrency int `yaml:"concurrency"`
+}
+
+type RepoListConfig struct {
 	Concurrency int `yaml:"concurrency"`
 }
 
@@ -179,6 +185,7 @@ func Parse(r io.Reader) (*Config, error) {
 	}
 	c := &Config{
 		GitLab:        GitLabConfig{URL: "https://gitlab.com", TokenEnv: "GITLAB_TOKEN"},
+		RepoList:      RepoListConfig{Concurrency: DefaultRepoListConcurrency},
 		Tagging:       TaggingConfig{Concurrency: 8, Timeout: "2m"},
 		Release:       ReleaseConfig{Concurrency: 8, Timeout: "2m"},
 		ImageDeletion: ImageDeletionConfig{Concurrency: DefaultImageDeletionConcurrency},
@@ -215,6 +222,9 @@ func Parse(r io.Reader) (*Config, error) {
 
 func (c *Config) Validate() error {
 	if err := c.ValidateCommon(); err != nil {
+		return err
+	}
+	if err := c.ValidateRepoList(); err != nil {
 		return err
 	}
 	if err := c.ValidateTagging(); err != nil {
@@ -320,6 +330,13 @@ func (c *Config) ValidateBuilding() error {
 func (c *Config) ValidateImageDeletion() error {
 	if c.ImageDeletion.Concurrency < 1 {
 		return errors.New("image_deletion.concurrency must be greater than zero")
+	}
+	return nil
+}
+
+func (c *Config) ValidateRepoList() error {
+	if c.RepoList.Concurrency < 1 {
+		return errors.New("repo_list.concurrency must be greater than zero")
 	}
 	return nil
 }

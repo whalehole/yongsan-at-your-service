@@ -106,20 +106,19 @@ func validateConfigScalarTypes(data []byte) error {
 		}
 		if node.Kind == yaml.MappingNode {
 			for i := 0; i+1 < len(node.Content); i += 2 {
-				if node.Content[i].Value == "image_deletion" {
-					if err := validateImageDeletionScalarTypes(node.Content[i+1], map[*yaml.Node]bool{}); err != nil {
+				key := configScalarNode(node.Content[i])
+				if key == nil {
+					continue
+				}
+				if key.Value == "image_deletion" || key.Value == "repo_list" {
+					if err := validateConcurrencyScalarTypes(node.Content[i+1], key.Value, map[*yaml.Node]bool{}); err != nil {
 						return err
 					}
 				}
-				if node.Content[i].Value != "working_directory" {
+				if key.Value != "working_directory" {
 					continue
 				}
-				value := node.Content[i+1]
-				aliases := map[*yaml.Node]bool{}
-				for value != nil && value.Kind == yaml.AliasNode && !aliases[value] {
-					aliases[value] = true
-					value = value.Alias
-				}
+				value := configScalarNode(node.Content[i+1])
 				if value == nil || value.Kind != yaml.ScalarNode || value.ShortTag() != "!!str" && value.ShortTag() != "!!null" {
 					return errors.New("working_directory must be a string path or null for the executable directory")
 				}
@@ -135,41 +134,49 @@ func validateConfigScalarTypes(data []byte) error {
 	return walk(&root)
 }
 
-func validateImageDeletionScalarTypes(node *yaml.Node, seen map[*yaml.Node]bool) error {
+func validateConcurrencyScalarTypes(node *yaml.Node, section string, seen map[*yaml.Node]bool) error {
 	if node == nil || seen[node] {
 		return nil
 	}
 	seen[node] = true
 	if node.Kind == yaml.AliasNode {
-		return validateImageDeletionScalarTypes(node.Alias, seen)
+		return validateConcurrencyScalarTypes(node.Alias, section, seen)
 	}
 	if node.Kind == yaml.SequenceNode {
 		for _, child := range node.Content {
-			if err := validateImageDeletionScalarTypes(child, seen); err != nil {
+			if err := validateConcurrencyScalarTypes(child, section, seen); err != nil {
 				return err
 			}
 		}
 	}
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(node.Content); i += 2 {
-			key, value := node.Content[i], node.Content[i+1]
+			key, value := configScalarNode(node.Content[i]), node.Content[i+1]
+			if key == nil {
+				continue
+			}
 			if key.Value == "<<" {
-				if err := validateImageDeletionScalarTypes(value, seen); err != nil {
+				if err := validateConcurrencyScalarTypes(value, section, seen); err != nil {
 					return err
 				}
 			}
 			if key.Value != "concurrency" {
 				continue
 			}
-			aliases := map[*yaml.Node]bool{}
-			for value != nil && value.Kind == yaml.AliasNode && !aliases[value] {
-				aliases[value] = true
-				value = value.Alias
-			}
+			value = configScalarNode(value)
 			if value == nil || value.Kind != yaml.ScalarNode || value.ShortTag() != "!!int" && value.ShortTag() != "!!null" {
-				return errors.New("image_deletion.concurrency must be an integer")
+				return fmt.Errorf("%s.concurrency must be an integer", section)
 			}
 		}
 	}
 	return nil
+}
+
+func configScalarNode(node *yaml.Node) *yaml.Node {
+	seen := map[*yaml.Node]bool{}
+	for node != nil && node.Kind == yaml.AliasNode && !seen[node] {
+		seen[node] = true
+		node = node.Alias
+	}
+	return node
 }

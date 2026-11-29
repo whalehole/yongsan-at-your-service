@@ -22,7 +22,7 @@ func (a *app) listRepositories() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&group, "group", "", "Select one group path from gitlab.groups (prompted if missing)")
 	cmd.Flags().StringVar(&tag, "tag", "", "Exact Git tag to find in the group's repositories (prompted if missing)")
-	cmd.Flags().IntVar(&concurrency, "concurrency", 8, "Maximum simultaneous repository tag lookups")
+	cmd.Flags().IntVar(&concurrency, "concurrency", config.DefaultRepoListConcurrency, "Maximum simultaneous repository tag lookups (overrides repo_list.concurrency)")
 	report.bind(cmd)
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := report.validate(cmd); err != nil {
@@ -31,7 +31,7 @@ func (a *app) listRepositories() *cobra.Command {
 		if a.dryRun {
 			return usageError(fmt.Errorf("--dry-run is not supported for repo list; the command already performs read-only GitLab lookups and saves a report"))
 		}
-		if concurrency < 1 {
+		if changed(cmd, "concurrency") && concurrency < 1 {
 			return usageError(fmt.Errorf("--concurrency must be positive"))
 		}
 		timeout := 2 * time.Minute
@@ -46,6 +46,13 @@ func (a *app) listRepositories() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if changed(cmd, "concurrency") {
+			cfg.RepoList.Concurrency = concurrency
+		}
+		if err := cfg.ValidateRepoList(); err != nil {
+			return usageError(err)
+		}
+		concurrency = cfg.RepoList.Concurrency
 		report.configure(cmd, cfg)
 		if len(cfg.GitLab.Groups) == 0 {
 			return usageError(fmt.Errorf("configure at least one group path in gitlab.groups before listing repositories"))

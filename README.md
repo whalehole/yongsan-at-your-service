@@ -210,7 +210,7 @@ For CI and scripts, provide all required flags and use `--non-interactive`. Miss
 yas repo list --group my-group --tag 1.2.9
 # Keep machine-readable results without a saved HTML report:
 yas repo list --group my-group --tag 1.2.9 --format json --no-report
-# Override the built-in lookup settings:
+# Override the configured worker count and job timeout:
 yas repo list --group my-group --tag 1.2.9 --concurrency 4 --timeout 5m
 ```
 
@@ -218,7 +218,16 @@ Configure at least one group under `gitlab.groups`. An explicit `--group` must e
 
 Discovery reads every page of the group's projects visible to the GitLab token. It includes direct repositories and excludes shared projects and nested subgroup repositories. The results are independent of `tagging.repositories`, `building.repositories`, and `release.repositories`; the command checks the discovered projects even when they are absent from those lists.
 
-Tag lookups default to concurrency `8` and a `2m` job timeout, with positive `--concurrency` and `--timeout` overrides. These defaults are independent of the other operations' configuration settings. Results are sorted by project path and include every checked repository:
+Set the default repository-check concurrency in the operational `yas.yaml`:
+
+```yaml
+repo_list:
+  concurrency: 8
+```
+
+This section is optional; existing configurations without it use `8`. The value must be a positive integer, and an explicit `--concurrency N` overrides it for one invocation. The command uses a goroutine worker pool with up to `N` repositories checked at once, including each repository's selected-tag lookup and accompanying-tag checks. It waits for every repository job to complete before returning. The job timeout defaults to `2m` and can be changed with a positive `--timeout` value. These settings are independent of the other operations' configuration settings.
+
+Results are sorted by project path and include every checked repository:
 
 | Status | Meaning |
 | --- | --- |
@@ -745,6 +754,9 @@ gitlab:
   url: https://gitlab.com
   token: "your-gitlab-access-token"
 
+repo_list:
+  concurrency: 8
+
 tagging:
   concurrency: 8
   timeout: 2m
@@ -789,6 +801,7 @@ The lists are independent: this example tags services A and B, builds services A
 | `gitlab.token` | Optional access token stored directly in the config; takes precedence over environment authentication |
 | `gitlab.groups` | Group/subgroup paths offered by single-repository prompts and required for `yas repo list`; defaults to an empty list |
 | `gitlab.token_env` | `GITLAB_TOKEN`; used when `token` is empty or `--token-env` is supplied |
+| `repo_list.concurrency` | `8`; positive goroutine worker count for repository/tag checks; overridden by `--concurrency` |
 | `tagging.concurrency` | `8`; must be positive |
 | `tagging.timeout` | `2m`; positive time limit for each repository job |
 | `tagging.defaults.tag` | Optional destination tag fallback for batch entries |
