@@ -61,7 +61,7 @@ func TestReleaseRenderContinuesAfterUndefinedGlobalChangeReference(t *testing.T)
 		t.Fatalf("an undefined change reference must fail its input: %v", err)
 	}
 	var outcomes []struct{ Status, Error string }
-	if err := json.Unmarshal([]byte(output), &outcomes); err != nil || len(outcomes) != 2 || outcomes[0].Status != "failed" || !strings.Contains(outcomes[0].Error, "999") || outcomes[1].Status != "rendered" {
+	if err := json.Unmarshal([]byte(output), &outcomes); err != nil || len(outcomes) != 2 || outcomes[0].Status != "rendered" || outcomes[1].Status != "failed" || !strings.Contains(outcomes[1].Error, "999") {
 		t.Fatalf("per-file outcomes lost validation or continuation: %s (%v)", output, err)
 	}
 	if _, err := os.Stat(filepath.Join("rendered", "invalid.html")); !os.IsNotExist(err) {

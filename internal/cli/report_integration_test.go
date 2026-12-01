@@ -128,10 +128,14 @@ func TestBatchReportCustomPathPreservesPartialFailureAndJSONOutput(t *testing.T)
 	if err := json.Unmarshal([]byte(out), &results); err != nil {
 		t.Fatalf("stdout is not just JSON: %s error=%v", out, err)
 	}
-	if len(results) != 2 || results[0].Project != "group/a" || results[0].Status != "planned" || results[1].Project != "group/b" || results[1].Status != "failed" || results[1].Error == "" {
+	if len(results) != 2 || results[0].Project != "group/b" || results[0].Status != "failed" || results[0].Error == "" || results[1].Project != "group/a" || results[1].Status != "planned" {
 		t.Fatalf("partial results=%s", out)
 	}
 	report := readReportHTML(t, path)
+	failedRow, plannedRow := strings.Index(report, "<strong>group/b</strong>"), strings.Index(report, "<strong>group/a</strong>")
+	if failedRow < 0 || plannedRow < 0 || failedRow >= plannedRow {
+		t.Error("HTML report did not put a failed check before a planned operation")
+	}
 	for _, expected := range []string{"group/a", "group/b", "release", "planned", "failed", "404"} {
 		if !strings.Contains(report, expected) {
 			t.Errorf("report does not contain %q: %s", expected, report)

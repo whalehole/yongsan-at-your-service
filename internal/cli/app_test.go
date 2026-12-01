@@ -349,7 +349,7 @@ func TestBatchPartialFailureReturnsJSONAndExecutionExitCode(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &results); err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 2 || results[0].Status != "planned" || results[1].Status != "failed" || results[1].Error == "" {
+	if len(results) != 2 || results[0].Project != "group/b" || results[0].Status != "failed" || results[0].Error == "" || results[1].Project != "group/a" || results[1].Status != "planned" {
 		t.Fatalf("results=%#v", results)
 	}
 }

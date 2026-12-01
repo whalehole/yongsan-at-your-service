@@ -49,11 +49,12 @@ func TestReleaseRenderBatchContinuesAfterInvalidMissingAndExistingOutputs(t *tes
 	if len(results) != len(names) {
 		t.Fatalf("results=%s", out)
 	}
+	wantNames := []string{"first.yaml", "last.yaml", "invalid.yaml", "missing.yaml", "existing.yaml"}
 	for i, result := range results {
-		if filepath.Base(result.Input) != names[i] || result.GroupBy != "author" {
+		if filepath.Base(result.Input) != wantNames[i] || result.GroupBy != "author" {
 			t.Errorf("wrong result order/group: %+v", result)
 		}
-		if i == 0 || i == 4 {
+		if i < 2 {
 			if result.Status != "rendered" || result.Commits != 3 || result.Error != "" {
 				t.Errorf("valid input failed: %+v", result)
 			}
@@ -86,10 +87,10 @@ func TestReleaseRenderBatchRejectsAllCollisionsAndRendersOtherFiles(t *testing.T
 		t.Fatalf("collision error=%v", err)
 	}
 	results := batchRenderResults(t, out)
-	if len(results) != 3 || results[2].Status != "rendered" {
+	if len(results) != 3 || results[0].Status != "rendered" {
 		t.Fatalf("results=%s", out)
 	}
-	for _, result := range results[:2] {
+	for _, result := range results[1:] {
 		if result.Status != "failed" || !strings.Contains(result.Error, "collision") {
 			t.Errorf("collision result=%+v", result)
 		}

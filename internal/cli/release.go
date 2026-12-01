@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -315,15 +316,23 @@ func writeReleaseDocument(file *os.File, document releaseDocument) error {
 }
 
 func writeReleaseResults(out io.Writer, format string, components []release.Component) error {
+	ordered := components
+	if components != nil {
+		ordered = make([]release.Component, len(components))
+		copy(ordered, components)
+		sort.SliceStable(ordered, func(i, j int) bool {
+			return batchResultPriority(ordered[i].Status) < batchResultPriority(ordered[j].Status)
+		})
+	}
 	if format == "json" {
 		encoder := json.NewEncoder(out)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(components)
+		return encoder.Encode(ordered)
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "PROJECT\tSTATUS\tFROM\tTO\tNEW COMMITS")
 	changed, unchanged, failed := 0, 0, 0
-	for _, component := range components {
+	for _, component := range ordered {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\n", component.Project, component.Status, component.FromRef, component.ToRef, len(component.Commits))
 		if component.Error != "" {
 			fmt.Fprintf(w, "  %s\n", component.Error)

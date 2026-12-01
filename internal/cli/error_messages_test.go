@@ -103,11 +103,12 @@ func TestDeleteBatchExplainsConfirmedAbsenceAndDifferentAccessFailures(t *testin
 				if len(results) != len(projects) {
 					t.Fatalf("results=%s", output)
 				}
+				wantProjects := append(append([]string{}, projects[1:]...), projects[0])
 				for i, r := range results {
-					if r.Project != projects[i] || r.Tag != tag {
+					if r.Project != wantProjects[i] || r.Tag != tag {
 						t.Fatalf("results lost repository/tag identity or order: %s", output)
 					}
-					if i == 0 {
+					if r.Project == projects[0] {
 						if r.Status != "skipped" || r.Error != "" || r.Message == "" {
 							t.Fatalf("confirmed missing tag result=%#v", r)
 						}

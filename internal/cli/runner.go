@@ -75,6 +75,7 @@ func runJobs(ctx context.Context, jobs []job, concurrency int, timeout time.Dura
 }
 
 func writeResults(out io.Writer, format string, results []result) error {
+	results = resultsByOutcome(results)
 	if format == "json" {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")

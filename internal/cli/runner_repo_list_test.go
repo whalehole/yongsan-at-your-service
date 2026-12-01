@@ -31,10 +31,10 @@ func TestWriteResultsRepositoryLookupShowsStableCoverageAndReadOnlyCounts(t *tes
 		}
 	}
 	previous := -1
-	for _, result := range results {
+	for _, result := range []result{results[0], results[2], results[1]} {
 		index := strings.Index(text, result.Project)
 		if index <= previous {
-			t.Fatalf("terminal output changed the checked repository order: %s", text)
+			t.Fatalf("terminal output did not put matches before failures and absence: %s", text)
 		}
 		previous = index
 	}
@@ -63,8 +63,9 @@ func TestWriteResultsRepositoryLookupJSONRetainsAllChecksAndOriginalMetadata(t *
 		t.Fatalf("JSON omitted checked repositories: %s (%v)", output.String(), err)
 	}
 	for i, result := range decoded {
-		if result.Project != results[i].Project || result.Status != results[i].Status || result.Tag != results[i].Tag || result.Commit != results[i].Commit || result.CommitTitle != results[i].CommitTitle || result.Error != results[i].Error {
-			t.Errorf("JSON result metadata was changed: got=%+v want=%+v", result, results[i])
+		want := results[[]int{0, 2, 1}[i]]
+		if result.Project != want.Project || result.Status != want.Status || result.Tag != want.Tag || result.Commit != want.Commit || result.CommitTitle != want.CommitTitle || result.Error != want.Error {
+			t.Errorf("JSON result ordering or metadata was changed: got=%+v want=%+v", result, want)
 		}
 	}
 	output.Reset()

@@ -133,13 +133,13 @@ func TestRepositoryListDiscoversActualGroupAndReportsMatchesAbsenceAndFailures(t
 	if err := json.Unmarshal([]byte(output), &results); err != nil || len(results) != 3 {
 		t.Fatalf("missing group results: %s (%v)", output, err)
 	}
-	for i, expected := range []struct{ name, status string }{{"a-missing", "skipped"}, {"m-denied", "failed"}, {"z-found", "found"}} {
+	for i, expected := range []struct{ name, status string }{{"z-found", "found"}, {"m-denied", "failed"}, {"a-missing", "skipped"}} {
 		r := results[i]
 		if r.Project != repositoryListGroup+"/"+expected.name || r.Status != expected.status || r.Tag != repositoryListTag || r.Operation != "repo-list" {
 			t.Fatalf("unexpected ordered result %d: %+v", i, r)
 		}
 	}
-	if results[2].Commit != testSHA || results[2].CommitTitle != repositoryListTitle || !strings.Contains(results[0].Message, "does not exist") || !strings.Contains(results[1].Error, "403") {
+	if results[0].Commit != testSHA || results[0].CommitTitle != repositoryListTitle || !strings.Contains(results[2].Message, "does not exist") || !strings.Contains(results[1].Error, "403") {
 		t.Fatalf("lookup metadata/explanations lost: %+v", results)
 	}
 	if strings.Contains(results[1].Error, "does not exist") || strings.Contains(results[1].Error, "deletion") {
@@ -150,6 +150,14 @@ func TestRepositoryListDiscoversActualGroupAndReportsMatchesAbsenceAndFailures(t
 		t.Fatalf("report missing: paths=%v logs=%s", paths, logs)
 	}
 	report := html.UnescapeString(readReportHTML(t, paths[0]))
+	previous := -1
+	for _, result := range results {
+		index := strings.Index(report, "<strong>"+result.Project+"</strong>")
+		if index <= previous {
+			t.Fatalf("HTML report did not preserve the positive-first JSON result order: %s", result.Project)
+		}
+		previous = index
+	}
 	for _, expected := range []string{repositoryListGroup, repositoryListTag, testSHA, repositoryListTitle, "403", "<dt>Concurrency</dt><dd>2</dd>"} {
 		if !strings.Contains(report, expected) {
 			t.Errorf("report missing %q", expected)
@@ -318,10 +326,19 @@ func TestRepositoryListAccompanyingTagsShareCommitAndExcludeSelectedTag(t *testi
 			if len(results) != 3 {
 				t.Fatalf("missing results: %s", output)
 			}
-			if results[0].Status != "skipped" || results[0].AccompanyingTagsStatus != "" {
-				t.Fatalf("absent tag should not scan accompanying tags: %+v", results[0])
+			wantProjects := []string{"m-denied", "z-found", "a-missing"}
+			if mode == "companion denied" {
+				wantProjects = []string{"z-found", "m-denied", "a-missing"}
 			}
-			for _, result := range results[1:] {
+			for i, expected := range wantProjects {
+				if results[i].Project != repositoryListGroup+"/"+expected {
+					t.Fatalf("positive/failed/absent ordering or stable matched order changed: %s", output)
+				}
+			}
+			if results[2].Status != "skipped" || results[2].AccompanyingTagsStatus != "" {
+				t.Fatalf("absent tag should not scan accompanying tags: %+v", results[2])
+			}
+			for _, result := range results[:2] {
 				if result.Commit != testSHA || result.CommitTitle != repositoryListTitle || result.Tag != repositoryListTag {
 					t.Fatalf("selected tag metadata was changed: %+v", result)
 				}

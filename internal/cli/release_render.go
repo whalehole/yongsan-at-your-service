@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -156,12 +157,20 @@ func (a *app) releaseRender() *cobra.Command {
 				failed++
 			}
 		}
+		ordered := outcomes
+		if len(outcomes) > 1 {
+			ordered = make([]releaseRenderOutcome, len(outcomes))
+			copy(ordered, outcomes)
+			sort.SliceStable(ordered, func(i, j int) bool {
+				return batchResultPriority(ordered[i].Status) < batchResultPriority(ordered[j].Status)
+			})
+		}
 		var outputErr error
 		if a.format == "json" {
 			if len(outcomes) == 1 {
 				outputErr = json.NewEncoder(a.options.Out).Encode(outcomes[0].releaseRenderSummary)
 			} else {
-				outputErr = json.NewEncoder(a.options.Out).Encode(outcomes)
+				outputErr = json.NewEncoder(a.options.Out).Encode(ordered)
 			}
 		} else if len(outcomes) == 1 {
 			summary := outcomes[0]
@@ -169,7 +178,7 @@ func (a *app) releaseRender() *cobra.Command {
 		} else {
 			table := tabwriter.NewWriter(a.options.Out, 0, 4, 2, ' ', 0)
 			_, outputErr = fmt.Fprintln(table, "INPUT\tSTATUS\tOUTPUT / ERROR")
-			for _, outcome := range outcomes {
+			for _, outcome := range ordered {
 				detail := outcome.Output
 				if outcome.Error != "" {
 					detail = outcome.Error

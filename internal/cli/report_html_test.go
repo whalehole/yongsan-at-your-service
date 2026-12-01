@@ -44,7 +44,7 @@ func TestBatchHTMLReportMixedResults(t *testing.T) {
 	for _, r := range report.Results {
 		index := strings.Index(html, r.Project)
 		if index <= previous {
-			t.Fatalf("results do not retain input order: %s", r.Project)
+			t.Fatalf("results are not in positive, failed, skipped, planned order: %s", r.Project)
 		}
 		previous = index
 	}
@@ -471,7 +471,7 @@ func TestBatchHTMLReportImageDeletionShowsImageIdentityAndAllOutcomes(t *testing
 		`Docker image reference "registry.example.com/team/service:1.0.9" was removed`,
 		`Docker image reference "registry.example.com/team/old:1.0.9" is already absent`,
 		`Docker image reference "registry.example.com/team/planned:1.0.9" would be removed`,
-		report.Results[3].Error, "underlying image data", "Removal never uses force.", "Results follow the selected Docker image list.",
+		report.Results[3].Error, "underlying image data", "Removal never uses force.", "Results are grouped by outcome, with positive results first; original order is retained within each outcome.",
 	} {
 		if !strings.Contains(visible, text) {
 			t.Errorf("missing image deletion report content %q", text)
@@ -543,7 +543,7 @@ func TestBatchHTMLReportKeepsGitLabColumnsForExistingOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := out.String()
-	for _, text := range []string{"Batch tag creation", "<dt>GitLab server</dt>", ">Repository</th>", ">Source / commit</th>", "fix: keep the existing report layout", testSHA, "Git tag created.", "Results follow the selected configuration order."} {
+	for _, text := range []string{"Batch tag creation", "<dt>GitLab server</dt>", ">Repository</th>", ">Source / commit</th>", "fix: keep the existing report layout", testSHA, "Git tag created.", "Results are grouped by outcome, with positive results first; original order is retained within each outcome."} {
 		if !strings.Contains(html, text) {
 			t.Errorf("existing GitLab report lost %q", text)
 		}
@@ -575,10 +575,10 @@ func TestBatchHTMLReportRepositoryLookupShowsReadOnlyCoverageAndMatchedCommit(t 
 		}
 	}
 	previous := -1
-	for _, result := range report.Results {
+	for _, result := range []result{report.Results[0], report.Results[2], report.Results[1]} {
 		index := strings.Index(html, "<strong>"+result.Project+"</strong>")
 		if index <= previous {
-			t.Fatalf("HTML changed the checked repository order: %s", result.Project)
+			t.Fatalf("HTML did not put matches before failed and absent repositories: %s", result.Project)
 		}
 		previous = index
 	}

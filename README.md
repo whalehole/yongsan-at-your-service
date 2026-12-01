@@ -229,13 +229,21 @@ repo_list:
 
 This section is optional; existing configurations without it use `8`. The value must be a positive integer, and an explicit `--concurrency N` overrides it for one invocation. The command uses a goroutine worker pool with up to `N` repositories checked at once, including each repository's selected-tag lookup and accompanying-tag checks. It waits for every repository job to complete before returning. The job timeout defaults to `2m` and can be changed with a positive `--timeout` value. These settings are independent of the other operations' configuration settings.
 
-Results are sorted by project path and include every checked repository:
+Results include every checked repository, with matches first, failed or incomplete lookups next, and absent tags last. Project-path order is preserved within each group:
 
 | Status | Meaning |
 | --- | --- |
 | `found` | The exact Git tag exists; the result includes its commit SHA and title when available |
-| `skipped` | The tag was confirmed absent in an accessible repository |
 | `failed` | The tag lookup, access verification, or accompanying-tag listing failed |
+| `skipped` | The tag was confirmed absent in an accessible repository |
+
+For example, the report presents these outcomes in this order, regardless of which lookup finished first:
+
+| Repository | Report result |
+| --- | --- |
+| `my-group/api` | MATCHED |
+| `my-group/restricted` | FAILED |
+| `my-group/no-release-tag` | ABSENT |
 
 The report's **Git tag** cell distinguishes the selected tag from a sorted, unique list of all other tags pointing to that same commit. Matching uses resolved commit IDs for lightweight and annotated tags; tags on ancestors or different commits are excluded.
 
@@ -386,7 +394,7 @@ The value must be a positive integer and defaults to `4` when omitted or when th
 
 Removal always names the full matching `repository:tag`, never an image ID. The command supplies no `--force` and does not stop or remove containers. Nonmatching tags sharing the same image ID are not requested for deletion, and Docker retains image data still referenced elsewhere. Removing a tagged reference can therefore untag an image without reclaiming its layers. [Docker tag and image removal behavior](https://docs.docker.com/reference/cli/docker/image/rm/)
 
-Results are `deleted`, `skipped`, `planned`, or `failed`, one per matching reference. Other jobs continue after an individual failure; any failure returns exit code `1`. Results retain the sorted inventory order even when jobs finish in a different order. JSON results include `image` (the full reference), `image_id`, `project` (the repository), and `tag`, plus the outcome and failure details. A batch HTML report is saved under the working directory's `reports/` folder; use `--report PATH` to choose a new file or `--no-report` to disable it. These output paths follow the normal working-directory rules.
+Results are `deleted`, `skipped`, `planned`, or `failed`, one per matching reference. Other jobs continue after an individual failure; any failure returns exit code `1`. Final results show successful deletions first, then failures, already-absent skips, and planned work, preserving sorted inventory order within each group. JSON results include `image` (the full reference), `image_id`, `project` (the repository), and `tag`, plus the outcome and failure details. A batch HTML report is saved under the working directory's `reports/` folder; use `--report PATH` to choose a new file or `--no-report` to disable it. These output paths follow the normal working-directory rules.
 
 ## Docker builds
 
@@ -712,7 +720,7 @@ References are resolved once per component, then GitLab's paginated commit listi
 
 A missing/inaccessible tag, denied request, timed-out listing, or incomplete pagination is a failed scan. New YAML saves commit entries under `authors`, changed-repository metadata under `components`, and compact unchanged/failed outcomes under `scan_results`, keeping absence of new commits distinct from incomplete checks. Any repository failure returns exit code `1`. Validation errors before scanning do not create a draft.
 
-`--format text|json` controls the terminal summary. Both formats retain every repository outcome in selection order, including unchanged and failed entries. JSON retains the original repository objects with full scan metadata and commit lists; author grouping and the compact split apply only to saved YAML. Totals and failure exit codes still cover every checked repository. The YAML output path is announced on stderr, including with `--no-progress`. Release scans do not create the batch HTML operation report. `--dry-run` is rejected because scanning already performs read-only GitLab requests and writes the requested draft.
+`--format text|json` controls the terminal summary. Both formats include every repository outcome, showing `changed` results first, then failures, then unchanged repositories. Original selection order is preserved within each group. JSON retains the full repository objects with scan metadata and commit lists; author grouping and the compact split apply only to saved YAML. Summary sorting does not reorder the saved draft, author reviews, or release-note content. Totals and failure exit codes still cover every checked repository. The YAML output path is announced on stderr, including with `--no-progress`. Release scans do not create the batch HTML operation report. `--dry-run` is rejected because scanning already performs read-only GitLab requests and writes the requested draft.
 
 ## Render release notes as HTML
 
@@ -757,7 +765,7 @@ The default output folder is `release-notes/html/` under the working directory. 
 
 Interactive rendering asks for the grouping once and applies it to all selected files. **Change** is option `6`, with the original five grouping choices retaining their numbers. A single input retains the HTML-filename prompt; multiple inputs receive one shared output-folder prompt. Enter accepts the respective default. Supplying `--output-dir` skips output prompting. The root `yas` menu also offers **Generate HTML release notes** and can be opened without configuration.
 
-Rendering continues after individual read/parse failures or existing output files, preserving successful documents and returning exit code `1` when any input fails. If selected inputs would create the same output basename, all colliding selections fail before writing their HTML files; other inputs still proceed. With `--format json`, multiple inputs produce an ordered array of per-file results including input/output paths, status, error, and release counts/metadata. A single input keeps the existing JSON summary object.
+Rendering continues after individual read/parse failures or existing output files, preserving successful documents and returning exit code `1` when any input fails. If selected inputs would create the same output basename, all colliding selections fail before writing their HTML files; other inputs still proceed. Multi-file text and JSON summaries list successfully `rendered` files first, then failures, preserving original input-selection order within each group. JSON is an array of per-file results including input/output paths, status, error, and release counts/metadata. A single input keeps the existing JSON summary object. This summary ordering does not change the contents or ordering within each release document.
 
 ## YAML configuration
 
@@ -913,7 +921,7 @@ yas tag batch --branch release/1.2 --no-progress
 yas build batch --tag v1.2.0 --format json > results.json
 ```
 
-The final result table/JSON remains in configuration order; live progress follows actual execution order.
+Final text/JSON summaries and saved batch-report rows show successful outcomes first, then failures/incomplete results, absent/skipped outcomes, and planned work. Original configuration or inventory order is preserved within each group; live progress still follows actual execution order.
 
 ## Batch reports
 
@@ -924,7 +932,7 @@ Each report includes:
 - The operation, application version, GitLab server when applicable, and execution, dry-run, or read-only mode.
 - Start and finish timestamps with time zones, total elapsed time, concurrency, and the per-job timeout.
 - Total, passed, failed, skipped, and planned counts; repository listings instead show checked, matched, absent, and failed counts.
-- One row per selected job in configuration or inventory order, showing its outcome, exact status, source reference, commit title beside the full resolved SHA when available, destination tag or image, duration, and failure details. A missing commit title is shown as unavailable and does not change the operation's outcome. Builds also show separate build/save outcomes, archive paths, and save errors when saving is requested. Docker image-deletion rows identify the image reference and snapshotted image ID.
+- One row per selected job, grouped by outcome with successful results first and original selection order retained within each group. Rows show exact status, source reference, commit title beside the full resolved SHA when available, destination tag or image, duration, and failure details. A missing commit title is shown as unavailable and does not change the operation's outcome. Builds also show separate build/save outcomes, archive paths, and save errors when saving is requested. Docker image-deletion rows identify the image reference and snapshotted image ID.
 
 `created`, `deleted`, and `built` count as **passed**. `skipped` and `planned` remain separate: a skipped main operation did not run, although a reused Docker image can still be exported when requested, and a planned dry-run job did not execute the operation. Dry-run reports describe the checks performed and do not prove that a later build or tag write will succeed. Reports contain result details rather than raw Docker logs, configuration contents, environment variables, command-line arguments, or build arguments.
 
@@ -970,7 +978,14 @@ yas build batch --tag v1.2.0 --dry-run --format json
 
 A dry run still requires the configured token and contacts GitLab. Tagging checks source existence, branch reachability where requested, and existing tag conflicts. Building resolves source refs but does not download archives, inspect Dockerfiles or build contexts remotely, contact Docker, or prove that a future build will succeed. A tagging dry run also cannot prove permission to create a new protected tag because it performs no write.
 
-Operations report one result per selected job in configuration or inventory order, even when jobs finish in a different order. Status values are `found`, `created`, `deleted`, `built`, `skipped`, `planned`, and `failed`. Results include the resolved commit SHA when available; JSON also contains operation/source/target fields, job duration, a `message` explaining confirmed outcomes, and an `error` for failures.
+Operations report one result per selected job. Final terminal text, JSON summaries, and saved batch HTML reports use this order:
+
+1. Successful results: `found`/MATCHED, `created`, `deleted`, `built`/PASS, release-scan `changed`, and HTML `rendered`.
+2. Failed or incomplete results.
+3. Absent, `skipped`, or `unchanged` results.
+4. `planned` results.
+
+Ordering is stable within each group: original configuration, inventory, or input-selection order is retained. Worker execution and live progress are unchanged. Release draft YAML and release-note content retain their existing author, change, and commit ordering. Results include the resolved commit SHA when available; JSON also contains operation/source/target fields, job duration, a `message` explaining confirmed outcomes, and an `error` for failures.
 
 ```bash
 yas build batch --tag v1.2.0 --non-interactive --format json > results.json

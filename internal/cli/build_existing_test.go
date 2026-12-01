@@ -108,7 +108,7 @@ func TestBuildBatchReusesOnlyExistingExactReferencesAndReportsResume(t *testing.
 		t.Fatal(err)
 	}
 	results := decodeSaveResults(t, output)
-	if len(results) != 2 || results[0].Project != "group/a" || results[0].Image != "a:v1" || results[0].Status != "skipped" || results[0].BuildStatus != "skipped" || results[0].ImageID != buildExistingImageID || results[1].Project != "group/b" || results[1].Status != "built" || results[1].BuildStatus != "built" {
+	if len(results) != 2 || results[0].Project != "group/b" || results[0].Image != "b:v1" || results[0].Status != "built" || results[0].BuildStatus != "built" || results[1].Project != "group/a" || results[1].Image != "a:v1" || results[1].Status != "skipped" || results[1].BuildStatus != "skipped" || results[1].ImageID != buildExistingImageID {
 		t.Fatalf("mixed batch did not resume correctly: %s", output)
 	}
 	if fixture.archiveRequests.Load() != 1 {

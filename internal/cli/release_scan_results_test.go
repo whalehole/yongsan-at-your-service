@@ -145,12 +145,13 @@ func TestReleaseScanPartitionsCommitRepositoriesAndCompactResultsWithoutLosingJS
 	if err := json.Unmarshal([]byte(output), &results); err != nil || len(results) != len(projects) {
 		t.Fatalf("JSON output dropped summary-only repositories: %v\n%s", err, output)
 	}
-	for i, project := range projects {
+	wantProjects := []string{"group/z-changed", "group/a-changed", "group/denied", "group/missing", "group/unchanged", "group/empty-range"}
+	for i, project := range wantProjects {
 		if results[i].Project != project {
-			t.Errorf("JSON original selected order changed: result %d=%+v", i, results[i])
+			t.Errorf("JSON presentation priority or stable order changed: result %d=%+v want=%q", i, results[i], project)
 		}
 	}
-	if results[0].Status != "unchanged" || results[0].FromCommit == "" || results[2].Status != "failed" || !strings.Contains(results[2].Error, "403") || results[4].Status != "unchanged" || results[4].FromCommit == results[4].ToCommit || !strings.Contains(results[5].Error, "404") {
+	if results[0].Status != "changed" || results[0].FromCommit == "" || results[2].Status != "failed" || !strings.Contains(results[2].Error, "403") || results[5].Status != "unchanged" || results[5].FromCommit == results[5].ToCommit || !strings.Contains(results[3].Error, "404") {
 		t.Fatalf("compact YAML partition incorrectly changed full terminal JSON results: %s", output)
 	}
 }
