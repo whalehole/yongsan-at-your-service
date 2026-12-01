@@ -22,7 +22,7 @@ func (a *app) deleteDockerImages() *cobra.Command {
 	var concurrency int
 	cmd := &cobra.Command{
 		Use: "batch", Short: "Delete Docker image references by exact repository name or tag",
-		Long: "List matching tagged images in the current Docker context/environment, then remove their exact repository:tag references.\nAn unqualified --name matches repository basenames across namespaces; a full repository path matches exactly. Name and tag filters combine with AND.\nNo GitLab token or operational configuration is required. Deletion never uses --force or removes containers.",
+		Long: "List matching tagged images in the current Docker context/environment, then remove their exact repository:tag references.\nAn unqualified --name matches repository basenames across namespaces; a full repository path matches exactly. Name and tag filters combine with AND.\nNo GitLab token or configuration file is required. Deletion never uses --force or removes containers.",
 		Args: cobra.NoArgs,
 	}
 	cmd.Flags().StringVar(&filter.Name, "name", "", "Exact image repository basename (all tags), or full repository path")
@@ -46,7 +46,7 @@ func (a *app) deleteDockerImages() *cobra.Command {
 		}
 		cfg, err := config.LoadFile(filename)
 		if err != nil {
-			// A missing operational config is optional; an existing broken
+			// A missing config is optional; an existing broken
 			// symlink must not silently discard configured execution settings.
 			_, statErr := os.Lstat(filename)
 			if !errors.Is(err, os.ErrNotExist) || !errors.Is(statErr, os.ErrNotExist) {

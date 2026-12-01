@@ -109,53 +109,52 @@ func TestDockerImageDeleteRejectsInvalidConfigBeforeDockerEvenWithoutReports(t *
 	}
 }
 
-func TestDockerImageDeleteUsesWorkspaceConfigInsteadOfLocatorOrCaller(t *testing.T) {
-	for _, operationalConfig := range []bool{true, false} {
-		t.Run(map[bool]string{true: "workspace value", false: "missing workspace config uses default"}[operationalConfig], func(t *testing.T) {
+func TestDockerImageDeleteUsesExecutableConfigWhenOutputsAreElsewhere(t *testing.T) {
+	for _, ignored := range []string{"", "image_deletion: {concurrency: 2}\n", "malformed: [\n", "broken symlink"} {
+		t.Run(fmt.Sprintf("ignored_output_config=%q", ignored), func(t *testing.T) {
 			fixture := setupImageDeleteCLI(t)
 			useSixImageDeletionConfigMatches(t)
 			caller := filepath.Dir(fixture.log)
 			binaryDirectory, workspace := t.TempDir(), t.TempDir()
-			bootstrap := filepath.Join(binaryDirectory, "yas.yaml")
-			if err := os.WriteFile(bootstrap, []byte(fmt.Sprintf("working_directory: %q\nimage_deletion:\n  concurrency: 5\n", workspace)), 0600); err != nil {
-				t.Fatal(err)
-			}
+			configFile := writeOutputConfig(t, binaryDirectory, workspace, "image_deletion: {concurrency: 5}\n")
 			if err := os.WriteFile(filepath.Join(caller, "yas.yaml"), []byte("image_deletion:\n  concurrency: 1\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			want := 4
-			if operationalConfig {
-				want = 2
-				if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte("version: 99\ngitlab: {url: invalid, token_env: BAD-NAME}\nimage_deletion:\n  concurrency: 2\n"), 0600); err != nil {
+			if ignored == "broken symlink" {
+				if err := os.Symlink(filepath.Join(workspace, "missing.yaml"), filepath.Join(workspace, "yas.yaml")); err != nil {
+					t.Fatal(err)
+				}
+			} else if ignored != "" {
+				if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte(ignored), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			output, logs, err := workspaceCommand(t, bootstrap, "image", "delete", "batch", "--tag", "selected", "--dry-run", "--format", "json", "--no-progress")
+			output, logs, err := workspaceCommand(t, configFile, "image", "delete", "batch", "--tag", "selected", "--dry-run", "--format", "json", "--no-progress")
 			if err != nil {
-				t.Fatalf("workspace image-deletion settings failed: %v\n%s", err, logs)
+				t.Fatalf("executable-side image-deletion settings failed: %v\n%s", err, logs)
 			}
-			assertImageDeletionConfigReport(t, output, workspace, want)
+			assertImageDeletionConfigReport(t, output, workspace, 5)
 			for _, directory := range []string{caller, binaryDirectory} {
 				if _, err := os.Stat(filepath.Join(directory, "reports")); !os.IsNotExist(err) {
 					t.Errorf("image report used non-workspace directory %s: %v", directory, err)
 				}
 			}
 			if len(fixture.commands(t)) != 1 {
-				t.Fatalf("workspace config test executed unexpected Docker commands: %v", fixture.commands(t))
+				t.Fatalf("single-config test executed unexpected Docker commands: %v", fixture.commands(t))
 			}
 		})
 	}
 }
 
-func TestDockerImageDeleteRejectsBrokenOperationalConfigSymlink(t *testing.T) {
+func TestDockerImageDeleteRejectsBrokenExecutableConfigSymlink(t *testing.T) {
 	fixture := setupImageDeleteCLI(t)
-	workspace := t.TempDir()
-	bootstrap := writeWorkspaceLocator(t, t.TempDir(), workspace)
-	if err := os.Symlink(filepath.Join(workspace, "missing.yaml"), filepath.Join(workspace, "yas.yaml")); err != nil {
+	binaryDirectory := t.TempDir()
+	configFile := filepath.Join(binaryDirectory, "yas.yaml")
+	if err := os.Symlink(filepath.Join(binaryDirectory, "missing.yaml"), configFile); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := workspaceCommand(t, bootstrap, "image", "delete", "batch", "--tag", "selected", "--dry-run", "--no-report")
-	if ExitCode(err) != 2 || !strings.Contains(err.Error(), filepath.Join(workspace, "yas.yaml")) || len(fixture.commands(t)) != 0 {
+	_, _, err := workspaceCommand(t, configFile, "image", "delete", "batch", "--tag", "selected", "--dry-run", "--no-report")
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), configFile) || len(fixture.commands(t)) != 0 {
 		t.Fatalf("broken config symlink was treated as an absent config: %v; commands=%v", err, fixture.commands(t))
 	}
 }

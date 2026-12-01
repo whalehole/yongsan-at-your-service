@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -163,5 +164,52 @@ func TestLoadDoesNotFallBackToWorkingDirectoryConfiguration(t *testing.T) {
 	cfg, err := Load()
 	if cfg != nil || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), executableConfig) {
 		t.Fatalf("Load used the working directory instead of %q: config=%+v error=%v", executableConfig, cfg, err)
+	}
+}
+
+func TestLoadUsesExecutableSettingsAndIgnoresOutputDirectoryConfigurations(t *testing.T) {
+	filename, err := Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The Go test executable lives in its temporary build directory. Reserve a
+	// new fixture exclusively so an unexpected existing config is never touched.
+	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatalf("reserve isolated executable configuration fixture: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(filename); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	caller := filepath.Join(root, "caller")
+	output := filepath.Join(root, "output")
+	writeLocationConfig(t, filepath.Join(caller, Filename), "version: 1\nrepo_list: {concurrency: 99}\nrelease: {repositories: [{project: wrong-caller/project}]}\n")
+	writeLocationConfig(t, filepath.Join(output, Filename), "malformed: [\n")
+	locationTestWorkingDirectory(t, caller)
+	outputFile := filepath.Join(root, "output-file")
+	if err := os.WriteFile(outputFile, []byte("preserve this output-path file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range []string{output, filepath.Join(root, "missing", "outputs"), outputFile} {
+		body := fmt.Sprintf("version: 1\nworking_directory: %q\nrepo_list: {concurrency: 3}\ngitlab: {url: https://gitlab.example.com}\nrelease: {repositories: [{project: executable-group/selected}]}\n", directory)
+		if err := os.WriteFile(filename, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load()
+		if err != nil || cfg == nil || cfg.RepoList.Concurrency != 3 || cfg.GitLab.URL != "https://gitlab.example.com" || cfg.WorkingDirectory != directory || len(cfg.Release.Repositories) != 1 || cfg.Release.Repositories[0].Project != "executable-group/selected" {
+			t.Fatalf("Load relocated settings or inspected output directory %q: cfg=%+v error=%v", directory, cfg, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("loading configuration created an output directory: %v", err)
+	}
+	if data, err := os.ReadFile(outputFile); err != nil || string(data) != "preserve this output-path file" {
+		t.Fatalf("loading settings changed an output-path file: data=%q error=%v", data, err)
 	}
 }

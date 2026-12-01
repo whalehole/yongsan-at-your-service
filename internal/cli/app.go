@@ -25,7 +25,7 @@ type Options struct {
 	Interactive bool
 	Version     string
 
-	// ConfigPath lets embedded callers supply the binary-side locator file.
+	// ConfigPath lets embedded callers supply the single configuration file.
 	// The executable leaves it empty to locate yas.yaml beside its real binary.
 	ConfigPath string
 }
@@ -69,8 +69,8 @@ type app struct {
 	locationErr    error
 }
 
-// New creates an independent command tree. Configuration and relative paths
-// use the configured working directory, defaulting to the executable directory.
+// New creates an independent command tree. Configuration stays beside the
+// executable; artifacts use working_directory, defaulting to that directory.
 func New(options Options) *cobra.Command {
 	if options.In == nil {
 		options.In = os.Stdin
@@ -91,7 +91,7 @@ func New(options Options) *cobra.Command {
 	}
 	root := &cobra.Command{
 		Use: "yas", Short: "GitLab repositories, Docker image operations, and release notes",
-		Long: "Find repositories by Git tag, manage GitLab tags, build Docker images, and collect release commits from exact revisions.\nRead working_directory from yas.yaml beside the real executable. Configuration and relative paths use that directory, defaulting to the binary's directory.",
+		Long: "Find repositories by Git tag, manage GitLab tags, build Docker images, and collect release commits from exact revisions.\nLoad yas.yaml beside the real executable. working_directory selects the output directory; empty, omitted, or null uses the executable's directory. No config file is loaded from the output directory.",
 		Args: cobra.NoArgs, SilenceErrors: true, SilenceUsage: true,
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 	}
@@ -175,8 +175,14 @@ func (a *app) location() (config.Location, error) {
 }
 
 func (a *app) configPath() (string, error) {
-	location, err := a.location()
-	return location.ConfigPath, err
+	if a.options.ConfigPath == "" {
+		return config.Path()
+	}
+	path, err := filepath.Abs(a.options.ConfigPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve configuration path %q: %w", a.options.ConfigPath, err)
+	}
+	return path, nil
 }
 
 func (a *app) resolvePath(path string) (string, error) {
@@ -688,9 +694,9 @@ func selectProjects(projects, only []string) ([]int, error) {
 }
 
 func (a *app) configCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "config", Short: "Create or validate yas.yaml in the configured working directory", Args: cobra.NoArgs}
+	cmd := &cobra.Command{Use: "config", Short: "Create or validate yas.yaml beside the executable", Args: cobra.NoArgs}
 	cmd.AddCommand(&cobra.Command{
-		Use: "init", Short: "Create yas.yaml in the working directory without overwriting an existing file", Args: cobra.NoArgs,
+		Use: "init", Short: "Create yas.yaml beside the executable without overwriting an existing file", Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			filename, err := a.configPath()
 			if err != nil {
@@ -704,7 +710,7 @@ func (a *app) configCommand() *cobra.Command {
 				return usageError(fmt.Errorf("%s already exists; it was not overwritten", filename))
 			}
 			if err != nil {
-				return operationError(fmt.Errorf("create configuration in the working directory at %s: %w", filename, err))
+				return operationError(fmt.Errorf("create configuration beside the executable at %s: %w", filename, err))
 			}
 			_, writeErr := io.WriteString(file, config.Example)
 			closeErr := file.Close()
@@ -718,13 +724,16 @@ func (a *app) configCommand() *cobra.Command {
 			return err
 		},
 	}, &cobra.Command{
-		Use: "validate", Short: "Validate the working-directory yas.yaml without contacting GitLab or Docker", Args: cobra.NoArgs,
+		Use: "validate", Short: "Validate yas.yaml beside the executable without contacting GitLab or Docker", Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg, err := a.loadConfig()
 			if err != nil {
 				return usageError(err)
 			}
 			if err := cfg.Validate(); err != nil {
+				return usageError(err)
+			}
+			if _, err := a.location(); err != nil {
 				return usageError(err)
 			}
 			filename, err := a.configPath()

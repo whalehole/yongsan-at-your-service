@@ -275,15 +275,19 @@ func TestRepositoryListWorkspaceReportsAndOpeningFlags(t *testing.T) {
 	launcher := setupReportAutoOpenLauncher(t, caller)
 	fixture := newRepositoryListFixture(t, "normal")
 	workspace := t.TempDir()
-	bootstrap := writeWorkspaceLocator(t, t.TempDir(), workspace)
-	configuration := fmt.Sprintf("version: 1\ngitlab:\n  url: %s\n  token: test-token\n  groups: [team/sub]\nreports: {auto_open: true}\n", fixture.server.URL)
-	if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte(configuration), 0600); err != nil {
+	settings := fmt.Sprintf("gitlab:\n  url: %s\n  token: test-token\n  groups: [team/sub]\nreports: {auto_open: true}\n", fixture.server.URL)
+	configFile := writeOutputConfig(t, t.TempDir(), workspace, settings)
+	configuration, err := os.ReadFile(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte("malformed: [\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(caller, "yas.yaml"), []byte("wrong: [\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	output, _, err := workspaceCommand(t, bootstrap, "repos", "list", "--group", repositoryListGroup, "--tag", repositoryListTag, "--format", "json", "--no-progress", "--report", "audit/tag-list.html")
+	output, _, err := workspaceCommand(t, configFile, "repos", "list", "--group", repositoryListGroup, "--tag", repositoryListTag, "--format", "json", "--no-progress", "--report", "audit/tag-list.html")
 	if err != nil || len(decodeImageDeleteResults(t, output)) != 3 {
 		t.Fatalf("workspace lookup failed: %v (%s)", err, output)
 	}
@@ -291,11 +295,11 @@ func TestRepositoryListWorkspaceReportsAndOpeningFlags(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(caller, "audit")); !os.IsNotExist(err) {
 		t.Fatalf("report was written in invocation directory: %v", err)
 	}
-	output, _, err = workspaceCommand(t, bootstrap, "repositories", "list", "--group", repositoryListGroup, "--tag", repositoryListTag, "--format", "json", "--no-progress", "--no-report")
+	output, _, err = workspaceCommand(t, configFile, "repositories", "list", "--group", repositoryListGroup, "--tag", repositoryListTag, "--format", "json", "--no-progress", "--no-report")
 	if err != nil || len(decodeImageDeleteResults(t, output)) != 3 {
 		t.Fatalf("listing without report failed: %v (%s)", err, output)
 	}
-	if data, err := os.ReadFile(filepath.Join(workspace, "yas.yaml")); err != nil || string(data) != configuration {
+	if data, err := os.ReadFile(configFile); err != nil || string(data) != string(configuration) {
 		t.Fatalf("lookup changed the config: %v", err)
 	}
 }

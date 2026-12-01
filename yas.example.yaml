@@ -1,9 +1,9 @@
-# The executable-side yas.yaml selects working_directory (symlinks are resolved).
-# Run yas config init to create the working directory's yas.yaml and print its path.
+# yas reads this single yas.yaml beside its actual executable (symlinks are resolved).
+# Run yas config init to create it there and print its full path.
 # Replace the example GitLab projects and image names before running jobs.
 version: 1
-# Effective only in executable-side yas.yaml; empty means the executable's directory.
-# Relative paths start from that directory. A redirected config does not redirect again.
+# Artifact directory only; omitted, empty, or null means the executable's directory.
+# Relative paths start there. All application settings stay in this yas.yaml.
 working_directory: ""
 
 # Opt in to opening saved batch reports with the system's default HTML handler.

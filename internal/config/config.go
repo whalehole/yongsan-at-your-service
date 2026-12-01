@@ -143,13 +143,14 @@ func pathForExecutable(executable string) (string, error) {
 	return filepath.Join(filepath.Dir(absolute), Filename), nil
 }
 
-// Load resolves the executable-side locator, then reads the operational config.
+// Load reads the one configuration beside the real executable. Output workspace
+// validation belongs to callers that need to resolve artifact destinations.
 func Load() (*Config, error) {
-	location, err := ResolveLocation("")
+	filename, err := Path()
 	if err != nil {
 		return nil, err
 	}
-	return LoadFile(location.ConfigPath)
+	return LoadFile(filename)
 }
 
 // LoadFile reads the explicitly supplied configuration path without fallback.

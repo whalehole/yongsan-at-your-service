@@ -66,8 +66,8 @@ func writeRenderFixture(t *testing.T, path string) {
 
 func TestReleaseRenderUsesEditedYAMLWithoutConfigurationOrCredentials(t *testing.T) {
 	workingDirectory(t)
-	// The locator may be read for working_directory, but rendering must not
-	// validate these operational GitLab settings or attempt authentication.
+	// The executable-side config may be read for working_directory, but rendering
+	// must not validate GitLab settings or attempt authentication.
 	if err := os.WriteFile("yas.yaml", []byte("version: 1\ngitlab:\n  url: invalid-operational-url\n  token: ''\n"), 0600); err != nil {
 		t.Fatal(err)
 	}

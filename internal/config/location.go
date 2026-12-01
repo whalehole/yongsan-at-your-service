@@ -10,50 +10,48 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Location is the fixed configuration and artifact workspace for an invocation.
-// Only BootstrapPath supplies working_directory; ConfigPath never redirects it.
+// Location holds the executable-side configuration and output workspace.
+// WorkingDirectory controls artifact paths without relocating ConfigPath.
 type Location struct {
-	BootstrapPath    string
 	ConfigPath       string
 	WorkingDirectory string
 }
 
-// ResolveLocation reads the executable-side locator without validating GitLab
+// ResolveLocation reads the executable-side configuration without validating GitLab
 // authentication or operation settings. Missing files/directories are allowed
 // so config init and local rendering can use the chosen workspace.
-func ResolveLocation(bootstrapPath string) (Location, error) {
-	if bootstrapPath == "" {
+func ResolveLocation(configPath string) (Location, error) {
+	if configPath == "" {
 		var err error
-		bootstrapPath, err = Path()
+		configPath, err = Path()
 		if err != nil {
 			return Location{}, err
 		}
 	}
-	absolute, err := filepath.Abs(bootstrapPath)
+	absolute, err := filepath.Abs(configPath)
 	if err != nil {
-		return Location{}, fmt.Errorf("resolve bootstrap configuration path %q: %w", bootstrapPath, err)
+		return Location{}, fmt.Errorf("resolve configuration path %q: %w", configPath, err)
 	}
 	baseDirectory := filepath.Dir(absolute)
-	location := Location{BootstrapPath: absolute, ConfigPath: filepath.Join(baseDirectory, Filename), WorkingDirectory: baseDirectory}
+	location := Location{ConfigPath: absolute, WorkingDirectory: baseDirectory}
 	_, statErr := os.Lstat(absolute)
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return Location{}, fmt.Errorf("check bootstrap configuration %q: %w", absolute, statErr)
+		return Location{}, fmt.Errorf("check configuration %q: %w", absolute, statErr)
 	}
 	if statErr == nil {
-		bootstrap, err := LoadFile(absolute)
+		cfg, err := LoadFile(absolute)
 		if err != nil {
-			return Location{}, fmt.Errorf("read bootstrap configuration %q: %w", absolute, err)
+			return Location{}, err
 		}
-		if err := validateWorkingDirectory(bootstrap.WorkingDirectory); err != nil {
-			return Location{}, fmt.Errorf("bootstrap configuration %q: %w", absolute, err)
+		if err := validateWorkingDirectory(cfg.WorkingDirectory); err != nil {
+			return Location{}, fmt.Errorf("configuration %q: %w", absolute, err)
 		}
-		if bootstrap.WorkingDirectory != "" {
-			directory := bootstrap.WorkingDirectory
+		if cfg.WorkingDirectory != "" {
+			directory := cfg.WorkingDirectory
 			if !filepath.IsAbs(directory) {
 				directory = filepath.Join(baseDirectory, directory)
 			}
 			location.WorkingDirectory = filepath.Clean(directory)
-			location.ConfigPath = filepath.Join(location.WorkingDirectory, Filename)
 		}
 	}
 	if err := checkWorkingDirectory(location.WorkingDirectory); err != nil {

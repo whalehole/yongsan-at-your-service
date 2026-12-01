@@ -15,7 +15,7 @@ go build -o bin/yas ./cmd/yas
 ./bin/yas version
 ```
 
-The examples below use `yas`. Add the built binary's directory to `PATH`, install it in a directory already on `PATH`, or replace `yas` with the absolute path to your binary. You can run it from any directory: configuration and saved outputs use the configured working directory. This defaults to the actual executable's directory after resolving symlinks, so the build above defaults to `bin/yas.yaml` and outputs under `bin/`.
+The examples below use `yas`. Add the built binary's directory to `PATH`, install it in a directory already on `PATH`, or replace `yas` with the absolute path to your binary. You can run it from any directory: the single configuration file is always `yas.yaml` beside the actual executable after resolving symlinks. `working_directory` selects the artifact directory, defaulting to the executable's directory. The build above therefore uses `bin/yas.yaml` and defaults to outputs under `bin/`.
 
 To embed a release version:
 
@@ -27,7 +27,7 @@ Git does not need to be installed to run `yas`: repository operations use GitLab
 
 ## Quick start
 
-Build or install the executable first, then run the following from any directory. To use a separate working directory, configure it as described below before running `config init`.
+Build or install the executable first, then run the following from any directory. After initialization, set `working_directory` in the created file if you want artifacts in another directory.
 
 ```bash
 yas config init
@@ -46,13 +46,13 @@ yas tag batch --branch release/1.2
 yas build batch --tag v1.2.0
 ```
 
-`config init` creates the working directory and a commented `yas.yaml` example there, prints the full file path, and refuses to overwrite an existing file. Replace the example project identifiers before performing operations. You can also use [yas.example.yaml](yas.example.yaml) as a reference.
+`config init` creates a commented `yas.yaml` example beside the executable, prints the full file path, and refuses to overwrite an existing file. Replace the example project identifiers before performing operations. You can also use [yas.example.yaml](yas.example.yaml) as a reference.
 
 ### Working directory and configuration
 
-The `yas.yaml` beside the actual executable selects the working directory through top-level `working_directory`. When that file is absent or its setting is empty, the executable's directory is used. For `/tools/yas`, the default configuration is `/tools/yas.yaml`; invoking a symlink uses the resolved executable's location.
+YAS reads one configuration file: `yas.yaml` beside the actual executable. For `/tools/yas`, the file is always `/tools/yas.yaml`; invoking a symlink uses the resolved executable's location. Keep all application settings, including GitLab access, repository lists, concurrency, and reporting preferences, in this file.
 
-To keep operational configuration and output files under `/data/yas`, first create this locator beside the executable:
+Run `/tools/yas config init` to create that starter file. To save artifacts under `/data/yas`, set `working_directory` in the same file while retaining your other settings:
 
 ```yaml
 # /tools/yas.yaml, beside /tools/yas
@@ -60,17 +60,19 @@ version: 1
 working_directory: /data/yas
 ```
 
-Then run `/tools/yas config init`. It creates `/data/yas/yas.yaml`, where you configure GitLab access and repository lists. Repository listing, tagging, builds, release scans, and configuration validation load that operational file. If you already have a configuration, move or copy it into the working directory manually; the application does not migrate it automatically, and initialization never overwrites it.
+In this example, settings still come from `/tools/yas.yaml`, and artifacts go under `/data/yas`. `config init` always targets the executable's directory, regardless of `working_directory`.
 
-A relative `working_directory` is resolved from the executable's directory. Only the executable-side file selects the location; a `working_directory` value in the operational file does not redirect again. There is no `--config` option, invocation-directory or parent-directory search, or prompt for an alternative configuration filename. A missing operational file directs you to `yas config init`.
+An omitted, empty, or `null` `working_directory` uses the executable's directory. A relative value is resolved from that directory, and an absolute value is honored. This setting changes artifact paths only; YAS does not load a configuration from the selected directory. There is no `--config` option, invocation-directory or parent-directory search, or prompt for an alternative configuration filename. A missing required configuration directs you to `yas config init`.
+
+If your settings currently live in an output-folder `yas.yaml`, manually consolidate them into the executable-side file, preserving your desired `working_directory`. The old output-folder file is ignored. Existing settings are not moved or merged automatically, and initialization never overwrites a file.
 
 Relative command-line input/output paths are resolved from the configured working directory. Default batch reports use `reports/`, image archives use `images/<batch-id>/`, release drafts use `release-notes/yaml/`, and rendered release HTML uses `release-notes/html/` there. Absolute paths are honored. Repository build contexts and Dockerfile paths retain their repository-relative meanings.
 
-Use a built executable for initialization and normal runs: `go run` creates a temporary executable, which also changes the default working directory. Help, version, and the interactive root menu do not require operational configuration. `config init` creates it; `config validate` checks it locally without a token. Release rendering requires no operational configuration or token. Docker image deletion reads optional operational settings and uses defaults when that file is absent, without requiring GitLab settings or a token. Both read the executable-side locator if present to find the working directory; malformed locator YAML is reported as an error.
+Use a built executable for initialization and normal runs: `go run` creates a temporary executable, which also changes the configuration location and default artifact directory. Help, version, and the interactive root menu do not require configuration. `config init` creates it; `config validate` checks it locally without a token. Release rendering and Docker image deletion work without GitLab settings or a token. They read the executable-side `yas.yaml` if present for artifact paths and applicable local settings, or use defaults when it is absent; malformed YAML is reported as an error.
 
 ## GitLab authentication
 
-Put your access token directly in the working directory's operational `yas.yaml`:
+Put your access token directly in `yas.yaml` beside the executable:
 
 ```yaml
 gitlab:
@@ -78,7 +80,7 @@ gitlab:
   token: "your-gitlab-access-token"
 ```
 
-A nonempty `gitlab.token` takes precedence over environment authentication. Keep the operational configuration private and out of version control.
+A nonempty `gitlab.token` takes precedence over environment authentication. Keep the configuration private and out of version control.
 
 Alternatively, leave `token` empty and use `gitlab.token_env` to name an environment variable containing the token (default: `GITLAB_TOKEN`). The CLI does not prompt for a token or load `.env` files automatically.
 
@@ -129,7 +131,7 @@ gitlab:
 | `yas image delete batch` | Preview and delete exact matching tagged image references from the selected Docker daemon |
 | `yas release scan` | Collect new release commits across selected repositories and write an editable YAML draft |
 | `yas release render` | Turn selected release-notes YAML files into individual HTML documents with selectable grouping |
-| `yas config init` | Create the working directory's example `yas.yaml` without overwriting a file |
+| `yas config init` | Create `yas.yaml` beside the executable without overwriting a file |
 | `yas config validate` | Validate the entire configuration locally |
 | `yas help [command]` | Display help, such as `yas help tag one` |
 | `yas version` | Print the application version |
@@ -198,7 +200,7 @@ yas tag one --project my-group/service-a --branch main
 
 `yas build one` prompts for the project, source type (Git tag or commit), source value, and an optional output image override (Enter accepts the generated name). Optional settings use configuration or built-in defaults; the CLI does not ask you to fill every optional field.
 
-Batch commands obtain repository details from their own configuration list and do not prompt for missing repository fields. A missing or invalid operational `yas.yaml` is reported before operation prompts begin.
+Batch commands obtain repository details from their own configuration list and do not prompt for missing repository fields. A missing or invalid executable-side `yas.yaml` is reported before operation prompts begin.
 
 For CI and scripts, provide all required flags and use `--non-interactive`. Missing values produce an error instead of waiting for input. This behavior also applies automatically when standard input is not a terminal; piping answers into a command does not enable prompts.
 
@@ -218,7 +220,7 @@ Configure at least one group under `gitlab.groups`. An explicit `--group` must e
 
 Discovery reads every page of the group's projects visible to the GitLab token. It includes direct repositories and excludes shared projects and nested subgroup repositories. The results are independent of `tagging.repositories`, `building.repositories`, and `release.repositories`; the command checks the discovered projects even when they are absent from those lists.
 
-Set the default repository-check concurrency in the operational `yas.yaml`:
+Set the default repository-check concurrency in `yas.yaml` beside the executable:
 
 ```yaml
 repo_list:
@@ -241,7 +243,7 @@ JSON results expose `accompanying_tags`, `accompanying_tags_status` (`complete` 
 
 Tag absence is a normal result. Other repository checks continue after an individual failure; any failed check returns exit code `1`, while a completed listing with only found/absent results returns `0`. Group discovery failures return `1` before repository jobs begin and do not create a report. `--dry-run` is rejected because this command already performs read-only lookups and produces the requested results/report.
 
-The normal HTML report and report-opening settings apply: use `--report`, `--no-report`, `--open-report`, or `--no-open-report` as needed. JSON stdout contains the ordered per-repository results; report paths and progress remain on stderr. GitLab authentication uses the normal operational configuration and token settings.
+The normal HTML report and report-opening settings apply: use `--report`, `--no-report`, `--open-report`, or `--no-open-report` as needed. JSON stdout contains the ordered per-repository results; report paths and progress remain on stderr. GitLab authentication uses the executable-side configuration and token settings.
 
 ## Tagging
 
@@ -343,7 +345,7 @@ Deletion removes the remote Git tag regardless of its commit, and does not chang
 
 ## Delete Docker images
 
-`yas image delete batch` selects tagged image references from the Docker daemon chosen by your current Docker context and environment. It needs the Docker CLI and a reachable daemon. Operational configuration is optional, and no GitLab settings or token are required. This command removes daemon image references; `yas tag delete` removes GitLab tags. Images in a registry are not deleted. [Docker image removal reference](https://docs.docker.com/reference/cli/docker/image/rm/)
+`yas image delete batch` selects tagged image references from the Docker daemon chosen by your current Docker context and environment. It needs the Docker CLI and a reachable daemon. Configuration is optional, and no GitLab settings or token are required. This command removes daemon image references; `yas tag delete` removes GitLab tags. Images in a registry are not deleted. [Docker image removal reference](https://docs.docker.com/reference/cli/docker/image/rm/)
 
 ```bash
 # Preview every tag whose repository basename is exactly accesscontrols-service:
@@ -371,14 +373,14 @@ With neither selection flag supplied, interactive mode offers selection by name 
 
 The application snapshots the inventory and displays the preview once. Each worker rechecks its reference before removal to confirm it still points to the snapshotted image ID: a changed reference fails, and a reference already absent is skipped. These checks are not atomic with removal, so concurrent Docker activity can still race with the command.
 
-Set the default worker count in the operational `<working-directory>/yas.yaml`:
+Set the default worker count in `yas.yaml` beside the executable:
 
 ```yaml
 image_deletion:
   concurrency: 4
 ```
 
-The value must be a positive integer and defaults to `4` when omitted or when the operational file is absent. An explicit `--concurrency N` overrides the configured value for that invocation; use `--concurrency 1` for serial removal. A valid command-line override can replace a zero or negative configured value; malformed YAML or a value of the wrong type still fails to load. The actual worker count is the smaller of the selected concurrency and the number of matching references. Reports record the actual concurrency.
+The value must be a positive integer and defaults to `4` when omitted or when the configuration file is absent. An explicit `--concurrency N` overrides the configured value for that invocation; use `--concurrency 1` for serial removal. A valid command-line override can replace a zero or negative configured value; malformed YAML or a value of the wrong type still fails to load. The actual worker count is the smaller of the selected concurrency and the number of matching references. Reports record the actual concurrency.
 
 `--timeout` defaults to `2m` for inventory discovery and for each image-reference job. A job's timeout starts when its worker begins, excluding time waiting in the queue.
 
@@ -590,7 +592,7 @@ GitLab imposes archive and API rate limits. Concurrency is a maximum number of a
 
 ## Scan changes for release notes
 
-`yas release scan` reads `release.repositories` in the working directory's operational `yas.yaml`, collects commits reachable from the target release that are absent from the baseline history, and writes an editable YAML release-notes draft for human completion. It makes no Git changes, creates no tags, and does not invoke Docker.
+`yas release scan` reads `release.repositories` in `yas.yaml` beside the executable, collects commits reachable from the target release that are absent from the baseline history, and writes an editable YAML release-notes draft for human completion. It makes no Git changes, creates no tags, and does not invoke Docker.
 
 Configure the components to include in release notes:
 
@@ -736,7 +738,7 @@ The picker also has a manual-path row that adds one path to the checked files; d
 
 Explicit `--input` is repeatable and preserves command-line path semantics: relative paths start from the configured working directory, and absolute paths are honored. Non-interactive rendering requires at least one `--input`.
 
-Rendering needs no operational configuration, GitLab token, Docker, or network connection. It reads the executable-side locator if present to find the working directory; invalid locator YAML is an error. Each selected YAML produces its own HTML document, without merging releases or rewriting the inputs. Each document includes its release-wide changes, completed commit information, identifiers, remarks, and release metadata. Repository coverage and incomplete-scan warnings include both `components` and `scan_results`, as well as repositories stored in the older mixed format. The header displays the environment and planned release date/time; legacy `release.date` provides date fallback when `date_time` is blank. The changes overview includes definitions without linked commits, and `breaking: true` displays a breaking-change badge. It displays the input's `release.draft` value as provided; rendering does not clear that flag.
+Rendering needs no GitLab settings, token, Docker, or network connection. It reads `yas.yaml` beside the executable if present to resolve the artifact directory; invalid YAML is an error. Each selected YAML produces its own HTML document, without merging releases or rewriting the inputs. Each document includes its release-wide changes, completed commit information, identifiers, remarks, and release metadata. Repository coverage and incomplete-scan warnings include both `components` and `scan_results`, as well as repositories stored in the older mixed format. The header displays the environment and planned release date/time; legacy `release.date` provides date fallback when `date_time` is blank. The changes overview includes definitions without linked commits, and `breaking: true` displays a breaking-change badge. It displays the input's `release.draft` value as provided; rendering does not clear that flag.
 
 Open the HTML in a browser to read it offline or print it. A dropdown switches between all six views without generating another file. `--group-by` selects the initial view and defaults to `repository`:
 
@@ -753,7 +755,7 @@ Commits without a change assignment remain visible in an unassigned bucket. Chan
 
 The default output folder is `release-notes/html/` under the working directory. Each output uses its input's basename with a `.html` extension: `/archive/release.yaml` produces `<working-directory>/release-notes/html/release.html`. `--output-dir PATH` selects a shared output folder; a relative folder starts from the working directory, and an absolute folder is honored. `--output PATH` selects a filename for a single input only and is mutually exclusive with `--output-dir`. Existing files are never overwritten, and new HTML files use permissions `0600`.
 
-Interactive rendering asks for the grouping once and applies it to all selected files. **Change** is option `6`, with the original five grouping choices retaining their numbers. A single input retains the HTML-filename prompt; multiple inputs receive one shared output-folder prompt. Enter accepts the respective default. Supplying `--output-dir` skips output prompting. The root `yas` menu also offers **Generate HTML release notes** and can be opened without operational configuration.
+Interactive rendering asks for the grouping once and applies it to all selected files. **Change** is option `6`, with the original five grouping choices retaining their numbers. A single input retains the HTML-filename prompt; multiple inputs receive one shared output-folder prompt. Enter accepts the respective default. Supplying `--output-dir` skips output prompting. The root `yas` menu also offers **Generate HTML release notes** and can be opened without configuration.
 
 Rendering continues after individual read/parse failures or existing output files, preserving successful documents and returning exit code `1` when any input fails. If selected inputs would create the same output basename, all colliding selections fail before writing their HTML files; other inputs still proceed. With `--format json`, multiple inputs produce an ordered array of per-file results including input/output paths, status, error, and release counts/metadata. A single input keeps the existing JSON summary object.
 
@@ -810,7 +812,7 @@ The lists are independent: this example tags services A and B, builds services A
 | Field | Default / behavior |
 | --- | --- |
 | `version` | Required; must be `1` |
-| `working_directory` | Empty by default, using the resolved executable's directory; set only in executable-side `yas.yaml` to choose the workspace; relative values start from the executable's directory |
+| `working_directory` | Artifact directory; omitted, empty, or `null` uses the resolved executable's directory; relative values start there; configuration always stays beside the executable |
 | `reports.auto_open` | `false`; opt in to opening successfully saved batch reports with the system's default HTML handler |
 | `gitlab.url` | `https://gitlab.com` |
 | `gitlab.insecure_skip_verify` | `false`; enable explicitly to skip GitLab TLS certificate verification |
@@ -939,7 +941,7 @@ yas tag delete batch --tag old-release --no-report
 
 `--report` accepts an absolute path or a path relative to the configured working directory and requires a `.html` extension. Existing files are never overwritten. `--report` and `--no-report` cannot be used together when reporting is disabled. The saved report path is printed to stderr, including with `--no-progress`, so text/JSON stdout retains its existing format.
 
-Reports are saved without opening an application by default. To open them automatically with the operating system's default HTML handler/browser, add this to the working directory's operational `yas.yaml`:
+Reports are saved without opening an application by default. To open them automatically with the operating system's default HTML handler/browser, add this to `yas.yaml` beside the executable:
 
 ```yaml
 reports:

@@ -336,37 +336,40 @@ func TestRootImageBatchConfiguredAutoOpenPreservesFailureAndJSON(t *testing.T) {
 	launcher.assert(t, true, paths[0])
 }
 
-func TestBatchReportAutoOpenUsesOperationalWorkspaceConfig(t *testing.T) {
+func TestBatchReportAutoOpenUsesExecutableConfigWhenOutputsAreElsewhere(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		workspace *bool
-		other     bool
-		opened    bool
+		name         string
+		configured   *bool
+		outputConfig string
+		other        bool
+		opened       bool
 	}{
-		{name: "workspace enables despite locator and caller", workspace: boolReportAutoOpen(true), opened: true},
-		{name: "workspace disables despite locator and caller", workspace: boolReportAutoOpen(false), other: true},
-		{name: "missing operational config does not inherit locator", other: true},
+		{name: "executable enables despite output and caller", configured: boolReportAutoOpen(true), outputConfig: "reports: {auto_open: false}\n", opened: true},
+		{name: "executable disables despite output and caller", configured: boolReportAutoOpen(false), outputConfig: "reports: {auto_open: true}\n", other: true},
+		{name: "omitted setting ignores output and caller", outputConfig: "reports: {auto_open: true}\n", other: true},
+		{name: "malformed output config is ignored", configured: boolReportAutoOpen(true), outputConfig: "malformed: [\n", opened: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := setupImageDeleteCLI(t)
 			caller := filepath.Dir(fixture.log)
 			launcher := setupReportAutoOpenLauncher(t, caller)
 			binaryDirectory, workspace := t.TempDir(), t.TempDir()
-			bootstrap := filepath.Join(binaryDirectory, "yas.yaml")
-			if err := os.WriteFile(bootstrap, []byte(fmt.Sprintf("working_directory: %q\nreports: {auto_open: %t}\n", workspace, tc.other)), 0600); err != nil {
-				t.Fatal(err)
+			settings := ""
+			if tc.configured != nil {
+				settings = fmt.Sprintf("reports: {auto_open: %t}\n", *tc.configured)
 			}
+			configFile := writeOutputConfig(t, binaryDirectory, workspace, settings)
 			if err := os.WriteFile(filepath.Join(caller, "yas.yaml"), []byte(fmt.Sprintf("reports: {auto_open: %t}\n", tc.other)), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if tc.workspace != nil {
-				if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte(fmt.Sprintf("reports: {auto_open: %t}\n", *tc.workspace)), 0600); err != nil {
+			if tc.outputConfig != "" {
+				if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte(tc.outputConfig), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			output, logs, err := workspaceCommand(t, bootstrap, "image", "delete", "batch", "--tag", "1.2.9", "--dry-run", "--format", "json", "--no-progress")
+			output, logs, err := workspaceCommand(t, configFile, "image", "delete", "batch", "--tag", "1.2.9", "--dry-run", "--format", "json", "--no-progress")
 			if err != nil || len(decodeImageDeleteResults(t, output)) != 3 {
-				t.Fatalf("workspace auto-open configuration failed: output=%s logs=%s error=%v", output, logs, err)
+				t.Fatalf("executable auto-open configuration failed: output=%s logs=%s error=%v", output, logs, err)
 			}
 			paths, _ := filepath.Glob(filepath.Join(workspace, "reports", "*.html"))
 			if len(paths) != 1 {

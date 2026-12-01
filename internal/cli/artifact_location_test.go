@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,18 +12,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func artifactLocationApp(t *testing.T, redirected bool) (*app, string, string) {
+func artifactLocationApp(t *testing.T, customOutput bool) (*app, string, string) {
 	t.Helper()
 	binaryDirectory := t.TempDir()
 	workingDirectory := binaryDirectory
-	locator := filepath.Join(binaryDirectory, "yas.yaml")
-	if redirected {
+	configFile := filepath.Join(binaryDirectory, "yas.yaml")
+	if customOutput {
 		workingDirectory = t.TempDir()
-		if err := os.WriteFile(locator, []byte(fmt.Sprintf("working_directory: %q\n", workingDirectory)), 0600); err != nil {
+		configFile = writeOutputConfig(t, binaryDirectory, workingDirectory)
+		if err := os.WriteFile(filepath.Join(workingDirectory, "yas.yaml"), []byte("malformed: [\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return &app{options: Options{ConfigPath: locator, Out: io.Discard, Err: io.Discard, Version: "test"}, noProgress: true}, binaryDirectory, workingDirectory
+	return &app{options: Options{ConfigPath: configFile, Out: io.Discard, Err: io.Discard, Version: "test"}, noProgress: true}, binaryDirectory, workingDirectory
 }
 
 func TestBatchReportsResolveAgainstWorkingDirectoryInsteadOfCaller(t *testing.T) {
@@ -34,17 +34,17 @@ func TestBatchReportsResolveAgainstWorkingDirectoryInsteadOfCaller(t *testing.T)
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, path string
-		redirected bool
-		absolute   bool
+		name, path   string
+		customOutput bool
+		absolute     bool
 	}{
-		{name: "default beside binary without locator"},
-		{name: "default under redirected working directory", redirected: true},
-		{name: "relative custom report", path: filepath.Join("audit", "release.html"), redirected: true},
-		{name: "absolute custom report", path: "release.html", redirected: true, absolute: true},
+		{name: "default beside binary without config"},
+		{name: "default under configured output directory", customOutput: true},
+		{name: "relative custom report", path: filepath.Join("audit", "release.html"), customOutput: true},
+		{name: "absolute custom report", path: "release.html", customOutput: true, absolute: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, binaryDirectory, workspace := artifactLocationApp(t, tc.redirected)
+			a, binaryDirectory, workspace := artifactLocationApp(t, tc.customOutput)
 			path := tc.path
 			if tc.absolute {
 				path = filepath.Join(t.TempDir(), path)
@@ -106,17 +106,17 @@ func TestImageSaveDirectoriesResolveAgainstWorkingDirectoryInsteadOfCaller(t *te
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, path string
-		redirected bool
-		absolute   bool
+		name, path   string
+		customOutput bool
+		absolute     bool
 	}{
-		{name: "default beside binary without locator"},
-		{name: "default under redirected working directory", redirected: true},
-		{name: "relative custom archive parent", path: filepath.Join("release images", "archives"), redirected: true},
-		{name: "absolute custom archive parent", path: "archives", redirected: true, absolute: true},
+		{name: "default beside binary without config"},
+		{name: "default under configured output directory", customOutput: true},
+		{name: "relative custom archive parent", path: filepath.Join("release images", "archives"), customOutput: true},
+		{name: "absolute custom archive parent", path: "archives", customOutput: true, absolute: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, binaryDirectory, workspace := artifactLocationApp(t, tc.redirected)
+			a, binaryDirectory, workspace := artifactLocationApp(t, tc.customOutput)
 			var options imageSaveOptions
 			command := &cobra.Command{}
 			options.bind(command)

@@ -11,28 +11,29 @@ import (
 	"testing"
 )
 
-func workspaceCommand(t *testing.T, bootstrap string, args ...string) (string, string, error) {
+func workspaceCommand(t *testing.T, configFile string, args ...string) (string, string, error) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	command := New(Options{ConfigPath: bootstrap, In: strings.NewReader(""), Out: &stdout, Err: &stderr})
+	command := New(Options{ConfigPath: configFile, In: strings.NewReader(""), Out: &stdout, Err: &stderr})
 	command.SetArgs(args)
 	err := command.ExecuteContext(context.Background())
 	return stdout.String(), stderr.String(), err
 }
 
-func writeWorkspaceLocator(t *testing.T, binaryDirectory, workingDirectory string) string {
+func writeOutputConfig(t *testing.T, binaryDirectory, workingDirectory string, settings ...string) string {
 	t.Helper()
 	if err := os.MkdirAll(binaryDirectory, 0700); err != nil {
 		t.Fatal(err)
 	}
 	filename := filepath.Join(binaryDirectory, "yas.yaml")
-	if err := os.WriteFile(filename, []byte(fmt.Sprintf("version: 1\nworking_directory: %q\n", workingDirectory)), 0600); err != nil {
+	contents := fmt.Sprintf("version: 1\nworking_directory: %q\n", workingDirectory) + strings.Join(settings, "\n")
+	if err := os.WriteFile(filename, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return filename
 }
 
-func TestWorkingDirectoryInitializesAndLoadsOperationalConfig(t *testing.T) {
+func TestWorkingDirectoryInitializesAndLoadsOnlyExecutableConfig(t *testing.T) {
 	workingDirectory(t)
 	caller, err := os.Getwd()
 	if err != nil {
@@ -41,42 +42,52 @@ func TestWorkingDirectoryInitializesAndLoadsOperationalConfig(t *testing.T) {
 	root := t.TempDir()
 	binaryDirectory := filepath.Join(root, "binary")
 	workspace := filepath.Join(root, "workspace", "nested")
-	bootstrap := writeWorkspaceLocator(t, binaryDirectory, filepath.Join("..", "workspace", "nested"))
-	before, err := os.ReadFile(bootstrap)
-	if err != nil {
-		t.Fatal(err)
-	}
+	configFile := filepath.Join(binaryDirectory, "yas.yaml")
 	if err := os.WriteFile("yas.yaml", []byte("malformed: [\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	wantConfig := filepath.Join(workspace, "yas.yaml")
-	_, _, err = workspaceCommand(t, bootstrap, "config", "validate")
-	if ExitCode(err) != 2 || !strings.Contains(err.Error(), wantConfig) || !strings.Contains(err.Error(), "yas config init") {
-		t.Fatalf("missing operational config was not reported: %v", err)
+	_, _, err = workspaceCommand(t, configFile, "config", "validate")
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), configFile) || !strings.Contains(err.Error(), "yas config init") {
+		t.Fatalf("missing executable-side config was not reported: %v", err)
 	}
-	out, _, err := workspaceCommand(t, bootstrap, "config", "init")
-	if err != nil || !strings.Contains(out, wantConfig) {
+	out, _, err := workspaceCommand(t, configFile, "config", "init")
+	if err != nil || !strings.Contains(out, configFile) {
 		t.Fatalf("config init output=%q error=%v", out, err)
 	}
-	if _, _, err := workspaceCommand(t, bootstrap, "config", "validate"); err != nil {
+	if _, _, err := workspaceCommand(t, configFile, "config", "validate"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := workspaceCommand(t, bootstrap, "config", "init"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "not overwritten") {
-		t.Fatalf("operational config was not protected: %v", err)
-	}
-
 	t.Setenv("YAS_WORKSPACE_AUTH_TEST", "")
-	operational := "version: 1\ngitlab:\n  token_env: YAS_WORKSPACE_AUTH_TEST\n"
-	if err := os.WriteFile(wantConfig, []byte(operational), 0600); err != nil {
+	contents := fmt.Sprintf("version: 1\nworking_directory: %q\ngitlab:\n  token_env: YAS_WORKSPACE_AUTH_TEST\n", filepath.Join("..", "workspace", "nested"))
+	if err := os.WriteFile(configFile, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = workspaceCommand(t, bootstrap, "tag", "one", "--project", "group/service", "--branch", "main", "--tag", "v1", "--non-interactive")
-	if ExitCode(err) != 2 || !strings.Contains(err.Error(), "YAS_WORKSPACE_AUTH_TEST") {
-		t.Fatalf("operation loaded the locator instead of workspace config: %v", err)
+	if _, _, err := workspaceCommand(t, configFile, "config", "validate"); err != nil {
+		t.Fatal(err)
 	}
-	after, err := os.ReadFile(bootstrap)
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("binary-side locator was changed: %v", err)
+	if _, _, err := workspaceCommand(t, configFile, "config", "init"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "not overwritten") || !strings.Contains(err.Error(), configFile) {
+		t.Fatalf("executable-side config was not protected: %v", err)
+	}
+	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
+		t.Fatalf("config commands created the output directory: %v", err)
+	}
+	if err := os.MkdirAll(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, ignored := range []string{"malformed: [\n", "version: 1\ngitlab:\n  token_env: YAS_IGNORED_OUTPUT_TOKEN\n"} {
+		if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte(ignored), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := workspaceCommand(t, configFile, "config", "validate"); err != nil {
+			t.Fatalf("validation loaded the output-directory config: %v", err)
+		}
+		_, _, err = workspaceCommand(t, configFile, "tag", "one", "--project", "group/service", "--branch", "main", "--tag", "v1", "--non-interactive")
+		if ExitCode(err) != 2 || !strings.Contains(err.Error(), "YAS_WORKSPACE_AUTH_TEST") {
+			t.Fatalf("operation did not use executable-side GitLab settings: %v", err)
+		}
+	}
+	if after, err := os.ReadFile(configFile); err != nil || string(after) != contents {
+		t.Fatalf("executable-side config was changed: %v", err)
 	}
 	current, err := os.Getwd()
 	if err != nil || current != caller {
@@ -88,7 +99,7 @@ func TestWorkingDirectoryRoutesReleaseInputAndAllOutputChoices(t *testing.T) {
 	caller := workingDirectory(t)
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
-	bootstrap := writeWorkspaceLocator(t, filepath.Join(root, "binary"), workspace)
+	bootstrap := writeOutputConfig(t, filepath.Join(root, "binary"), workspace)
 	input := filepath.Join(workspace, "drafts", "release.yaml")
 	writeRenderFixture(t, input)
 	if err := os.MkdirAll("drafts", 0700); err != nil {
@@ -149,7 +160,7 @@ func TestWorkingDirectoryRoutesReleaseInputAndAllOutputChoices(t *testing.T) {
 func TestWorkingDirectoryDefaultsLocalRenderingToBinaryDirectory(t *testing.T) {
 	caller := workingDirectory(t)
 	binaryDirectory := t.TempDir()
-	bootstrap := filepath.Join(binaryDirectory, "yas.yaml") // No locator or operational config exists.
+	bootstrap := filepath.Join(binaryDirectory, "yas.yaml") // No config exists beside the binary.
 	writeRenderFixture(t, filepath.Join(binaryDirectory, "release.yaml"))
 	if _, _, err := workspaceCommand(t, bootstrap, "release", "render", "--input", "release.yaml"); err != nil {
 		t.Fatal(err)
@@ -170,12 +181,12 @@ func TestWorkingDirectoryRoutesReleaseScanDraft(t *testing.T) {
 	fixture := newReleaseScanFixture(t, nil)
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
-	bootstrap := writeWorkspaceLocator(t, filepath.Join(root, "binary"), workspace)
+	settings := fmt.Sprintf("gitlab:\n  url: %s\n  token: test-token\nrelease:\n  repositories:\n    - project: group/changed\n", fixture.server.URL)
+	bootstrap := writeOutputConfig(t, filepath.Join(root, "binary"), workspace, settings)
 	if err := os.MkdirAll(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
-	operational := fmt.Sprintf("version: 1\ngitlab:\n  url: %s\n  token: test-token\nrelease:\n  repositories:\n    - project: group/changed\n", fixture.server.URL)
-	if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte(operational), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte("malformed: [\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := workspaceCommand(t, bootstrap, "release", "scan", "--from", "2.2.7", "--to", "2.2.8", "--no-progress"); err != nil {
@@ -183,7 +194,7 @@ func TestWorkingDirectoryRoutesReleaseScanDraft(t *testing.T) {
 	}
 	draft := readReleaseDraft(t, filepath.Join(workspace, filepath.FromSlash(releaseYAMLDirectory), "release-notes-2.2.8.yaml"))
 	if len(draft.Components) != 1 || draft.Components[0].Status != "changed" {
-		t.Fatalf("wrong operational scan result: %+v", draft)
+		t.Fatalf("wrong executable-config scan result: %+v", draft)
 	}
 	if _, err := os.Stat(filepath.Join(caller, "release-notes-2.2.8.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("draft leaked into caller directory: %v", err)

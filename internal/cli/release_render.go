@@ -32,7 +32,7 @@ func (a *app) releaseRender() *cobra.Command {
 	var output, outputDirectory, groupBy string
 	cmd := &cobra.Command{
 		Use: "render", Short: "Generate standalone HTML release notes from selected release YAML files",
-		Long: "Generate one HTML document per release YAML. Without --input, an interactive checkbox picker lists the ten most recently modified drafts in release-notes/yaml.\nRelative --input and output overrides start from working_directory. Manually entered filenames start from release-notes/yaml. No operational configuration, GitLab token, or network access is required.",
+		Long: "Generate one HTML document per release YAML. Without --input, an interactive checkbox picker lists the ten most recently modified drafts in release-notes/yaml.\nRelative --input and output overrides start from working_directory. Manually entered filenames start from release-notes/yaml. No configuration file, GitLab token, or network access is required.",
 		Args: cobra.NoArgs,
 	}
 	f := cmd.Flags()

@@ -167,24 +167,21 @@ func TestRepositoryListInvalidConcurrencyConfigStopsBeforeGitLabWithoutReports(t
 	}
 }
 
-func TestRepositoryListConcurrencyUsesOperationalWorkspaceConfig(t *testing.T) {
+func TestRepositoryListConcurrencyUsesExecutableConfigWithSeparateOutputs(t *testing.T) {
 	caller := workingDirectory(t)
 	fixture := newRepositoryConfigFixture(t, false)
 	workspace, binaryDirectory := t.TempDir(), t.TempDir()
-	bootstrap := filepath.Join(binaryDirectory, "yas.yaml")
-	if err := os.WriteFile(bootstrap, []byte(fmt.Sprintf("working_directory: %q\nrepo_list: {concurrency: 11}\n", workspace)), 0600); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(caller, "yas.yaml"), []byte("wrong: [\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	configuration := fmt.Sprintf("version: 1\ngitlab: {url: %q, token: test-token, groups: [team/sub]}\nrepo_list: {concurrency: 2}\n", fixture.server.URL)
-	if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte(configuration), 0600); err != nil {
+	settings := fmt.Sprintf("gitlab: {url: %q, token: test-token, groups: [team/sub]}\nrepo_list: {concurrency: 2}\n", fixture.server.URL)
+	configFile := writeOutputConfig(t, binaryDirectory, workspace, settings)
+	if err := os.WriteFile(filepath.Join(workspace, "yas.yaml"), []byte("version: 1\ngitlab: {url: invalid}\nrepo_list: {concurrency: 11}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	output, logs, err := workspaceCommand(t, bootstrap, "repo", "list", "--group", repositoryListGroup, "--tag", repositoryListTag, "--format", "json", "--no-progress")
+	output, logs, err := workspaceCommand(t, configFile, "repo", "list", "--group", repositoryListGroup, "--tag", repositoryListTag, "--format", "json", "--no-progress")
 	if err != nil {
-		t.Fatalf("workspace execution settings failed: %v\n%s", err, logs)
+		t.Fatalf("executable-side execution settings failed: %v\n%s", err, logs)
 	}
 	assertRepositoryConfigResults(t, output, workspace, 2)
 	for _, directory := range []string{caller, binaryDirectory} {
