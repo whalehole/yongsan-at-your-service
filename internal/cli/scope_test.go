@@ -78,8 +78,13 @@ func TestBatchFlowsRestrictRequestsByGroup(t *testing.T) {
 				defer server.Close()
 				writeConfig(t, server.URL, "tagging:\n  defaults:\n    tag: v1\n  repositories:\n    - project: alpha/a\n    - project: beta/b\nbuilding:\n  repositories:\n    - project: alpha/a\n      source: {tag: v1}\n      image: a:1\n    - project: beta/b\n      source: {tag: v1}\n      image: b:1\n")
 				args := append(append([]string{}, operation...), "--dry-run")
-				if len(operation) == 2 && operation[0] == "tag" && !interactive {
-					args = append(args, "--branch", "main")
+				input := "1\n" // Select the first group.
+				if len(operation) == 2 && operation[0] == "tag" {
+					if interactive {
+						input += "1\nmain\n"
+					} else {
+						args = append(args, "--branch", "main")
+					}
 				}
 				if operation[0] == "tag" {
 					args = append(args, "--tag", "v1")
@@ -87,7 +92,7 @@ func TestBatchFlowsRestrictRequestsByGroup(t *testing.T) {
 				if !interactive {
 					args = append(args, "--group", "alpha")
 				}
-				if _, _, err := executeTest(args, "1\nmain\n", interactive); err != nil {
+				if _, _, err := executeTest(args, input, interactive); err != nil {
 					t.Fatal(err)
 				}
 			})

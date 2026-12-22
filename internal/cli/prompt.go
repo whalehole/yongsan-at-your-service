@@ -18,6 +18,24 @@ type prompter struct {
 	interactive func() bool
 }
 
+func (p *prompter) batchTagSource(ctx context.Context, branch, fromTag *string) error {
+	useTag := *fromTag != ""
+	if *branch == "" && !useTag {
+		if !p.interactive() {
+			return fmt.Errorf("supply --branch or --from-tag")
+		}
+		choice, err := p.choose(ctx, "Select tag source:", []string{"Branch", "Existing tag (ignores configured commit pins)"})
+		if err != nil {
+			return err
+		}
+		useTag = choice == 1
+	}
+	if useTag {
+		return p.required(ctx, "from-tag", "Existing Git tag for all selected repositories", fromTag, config.ValidateGitRef)
+	}
+	return p.required(ctx, "branch", "Source branch for all selected repositories", branch, config.ValidateGitRef)
+}
+
 // project applies a selected namespace only to interactive, missing project
 // input. Explicit --project values always retain their original meaning.
 func (p *prompter) project(ctx context.Context, groups []string, value *string) error {

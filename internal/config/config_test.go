@@ -301,6 +301,7 @@ func TestTagValidation(t *testing.T) {
 		{Project: "group/subgroup/project", Branch: "release/1.2", Tag: "v1.2.0"},
 		{Project: "12345", Commit: sha, Tag: "v1.2.0"},
 		{Project: "group/project", Commit: sha, Branch: "main", Tag: "v1.2.0"},
+		{Project: "group/project", FromTag: "release/v1", Tag: "v1.2.0"},
 	} {
 		if err := ValidateTag(entry); err != nil {
 			t.Fatal(err)
@@ -312,6 +313,9 @@ func TestTagValidation(t *testing.T) {
 		{Project: "group/project", Commit: "abc123", Tag: "v1"},
 		{Project: "https://gitlab.com/group/project", Branch: "main", Tag: "v1"},
 		{Project: "group/project", Branch: "bad..branch", Tag: "v1"},
+		{Project: "group/project", FromTag: "bad..tag", Tag: "v1"},
+		{Project: "group/project", FromTag: "v0", Branch: "main", Tag: "v1"},
+		{Project: "group/project", FromTag: "v0", Commit: sha, Tag: "v1"},
 	} {
 		if err := ValidateTag(entry); err == nil {
 			t.Fatalf("expected invalid tag entry: %+v", entry)

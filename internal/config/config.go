@@ -74,7 +74,8 @@ type TagDefaults struct {
 
 type TagRepository struct {
 	Project string `yaml:"project"`
-	Branch  string `yaml:"-"` // Runtime input; batch branches are selected per invocation.
+	Branch  string `yaml:"-"` // Source branch or existing tag selected at runtime.
+	FromTag string `yaml:"-"`
 	Commit  string `yaml:"commit"`
 	Tag     string `yaml:"tag"`
 	Message string `yaml:"message"`
@@ -277,9 +278,9 @@ func (c *Config) ValidateTagging() error {
 	seen := make(map[string]bool)
 	for i, entry := range c.Tagging.Repositories {
 		entry = ApplyTagDefaults(entry, c.Tagging.Defaults)
-		// The YAML defines repositories and optional pinned commits. The common
-		// source branch is provided when running the batch, not in the config.
-		if entry.Branch == "" {
+		// The source is chosen at runtime. Config validation still checks any
+		// pinned commit before a branch or existing tag has been selected.
+		if entry.Branch == "" && entry.FromTag == "" {
 			entry.Branch = "runtime-branch"
 		}
 		// Destination tags may also be supplied at runtime.
@@ -413,8 +414,15 @@ func ValidateTag(entry TagRepository) error {
 	if err := ValidateProject(entry.Project); err != nil {
 		return err
 	}
-	if entry.Branch == "" && entry.Commit == "" {
-		return errors.New("branch or commit is required")
+	if entry.FromTag != "" {
+		if entry.Branch != "" || entry.Commit != "" {
+			return errors.New("a source tag cannot be combined with a branch or commit")
+		}
+		if err := ValidateRef(entry.FromTag); err != nil {
+			return fmt.Errorf("source tag: %w", err)
+		}
+	} else if entry.Branch == "" && entry.Commit == "" {
+		return errors.New("a source branch, commit or tag is required")
 	}
 	if entry.Branch != "" {
 		if err := ValidateRef(entry.Branch); err != nil {

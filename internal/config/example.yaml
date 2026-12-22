@@ -31,8 +31,9 @@ repo_list:
   concurrency: 8
 
 # This list is independent of building.repositories and release.repositories.
-# Choose the shared branch at runtime: yas tag batch --branch release/1.2
-# Or run yas tag batch interactively and enter the branch once.
+# Choose a branch or an existing tag in the yas tag batch menu, or run
+# yas tag batch --branch release/1.2 --tag 1.2.1
+# yas tag batch --from-tag 1.2.0 --tag 1.2.1
 tagging:
   concurrency: 8
   timeout: 2m
@@ -42,7 +43,7 @@ tagging:
       message: Hotfix release
       # To select an older commit, add its hexadecimal SHA (full or at least 7 characters):
       # commit: 0123456789abcdef0123456789abcdef01234567
-      # A pinned commit must belong to the branch selected when running the batch.
+      # A pin must belong to the selected branch. Using --from-tag ignores pins.
 
 building:
   # Optional output image prefixes. An interactive Skip choice is always offered.

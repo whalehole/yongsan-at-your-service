@@ -8,7 +8,7 @@ func batchResultPriority(status string) int {
 	switch status {
 	case "found", "created", "deleted", "built", "changed", "rendered":
 		return 0
-	case "skipped", "unchanged":
+	case "skipped", "absent", "unchanged":
 		return 2
 	case "planned":
 		return 3

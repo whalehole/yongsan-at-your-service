@@ -309,10 +309,26 @@ yas tag one --project company/platform/api --branch main --tag v1.2.0
 
 ### Tag a configured list
 
-Choose a source branch and destination tag for each invocation. Tag names can be omitted from the tagging config; supply `--tag` or answer the interactive tag prompt. If any selected entry lacks an effective tag and `--tag` is omitted, the prompt asks once and applies that tag to all selected entries. Non-interactive commands require `--tag` in that case.
+Run `yas tag batch` or select **Tag repositories from config** in the `yas` menu. Choose a group or **All groups**, then choose **Branch** or **Existing tag**. Enter the source name once and supply the new tag when prompted. Only projects listed under `tagging.repositories` are eligible.
 
-Choose a source branch once for the invocation. `--branch` applies to every selected repository and has no implicit `main` default. If omitted in an interactive terminal, yas asks for the branch after group selection. Non-interactive commands fail if `--branch` is missing. Remove old `branch:` fields from tagging repository entries; these fields are no longer accepted in YAML. The config now holds the project list, destination tags, optional annotations, and optional pinned commits. A missing branch on a repository fails that job while other selected repositories continue.
+To create `1.2.1` on the commit already tagged `1.2.0` in each repository, preview the batch, then run it without `--dry-run`.
 
+```bash
+yas tag batch --all-groups --from-tag 1.2.0 --tag 1.2.1 --dry-run
+yas tag batch --all-groups --from-tag 1.2.0 --tag 1.2.1
+```
+
+YAS looks up the source tag independently in each repository and uses its full commit SHA, including for annotated tags. The source tag stays in place. This mode ignores configured `commit` pins and requires no branch lookup. The terminal and HTML report show both tags. JSON uses `reference` for the existing tag, `reference_type: "tag"` for the source type, and `tag` for the destination.
+
+| Result | Meaning |
+| --- | --- |
+| PASS | YAS created the destination tag at the source commit. |
+| SKIPPED | The destination already points to that commit. Its annotation stays unchanged. |
+| ABSENT | YAS verified the source tag is missing and left the repository unchanged. This is a nonfatal result. |
+| FAILED | The destination points elsewhere, a lookup could not be verified, or the write failed. YAS never moves an existing tag. Other jobs continue. |
+| PLANNED | A dry run found a destination tag to create. |
+
+For branch-based tagging, use `--branch`. YAS uses the branch tip unless a repository has a pinned commit. A pinned commit must belong to that branch. A missing branch fails that repository's job.
 
 ```bash
 yas tag batch --branch release/1.2
@@ -321,7 +337,7 @@ yas tag batch --branch release/1.2 --concurrency 4
 yas tag batch --branch release/1.2 --only my-group/service-a --only my-group/service-b
 ```
 
-Only `tagging.repositories` is used. Supply the common source branch with `--branch` or enter it once in the interactive flow. Each selected repository uses that branch. Optional configured commits are tagged only after verifying they belong to that branch. `--tag` and `--message` override the destination tag and annotation for every selected entry. Batch tagging requires a shared `--branch` (prompted if missing); it does not accept a shared `--commit`.
+Supply exactly one of `--branch` and `--from-tag` in non-interactive mode. The source is selected at runtime, with no implicit branch or shared `--commit`. The `--tag` and `--message` flags override destination tags and annotations for all selected entries. If any selected entry lacks a destination after applying the config defaults, YAS asks for one tag to apply to the whole selection. Non-interactive commands require `--tag` in that case.
 
 `--only` is repeatable and matches configured project identifiers exactly. For example, use `--only 12345` when the entry uses the numeric ID `12345`, rather than its namespace path. An unknown identifier is an error. All entries matching a selected identifier are included, so a tagging list can contain multiple distinct destination tags for one project.
 
@@ -833,8 +849,8 @@ The lists are independent: this example tags services A and B, builds services A
 | `tagging.defaults.tag` | Optional destination tag fallback for batch entries |
 | `tagging.defaults.message` | Optional annotation fallback for new tags |
 | `tagging.repositories[].project` | Required project ID or full namespace/project path |
-| `tagging.repositories[].branch` | Removed; supply `--branch` or answer the runtime branch prompt |
-| `tagging.repositories[].commit` | Optional full or abbreviated commit SHA; validated against the batch branch selected at runtime |
+| `tagging.repositories[].branch` | Removed. Choose the source at runtime with `--branch`, `--from-tag`, or the interactive menu |
+| `tagging.repositories[].commit` | Optional full or abbreviated commit SHA. Checked for reachability with `--branch` and ignored with `--from-tag` |
 | `tagging.repositories[].tag` | Entry's destination Git tag; otherwise use tagging default |
 | `tagging.repositories[].message` | Entry's tag annotation; otherwise use tagging default |
 | `building.image_prefixes` | Optional list of output registry/namespace prefixes; empty by default |
@@ -931,7 +947,7 @@ Each report includes:
 
 - The operation, application version, GitLab server when applicable, and execution, dry-run, or read-only mode.
 - Start and finish timestamps with time zones, total elapsed time, concurrency, and the per-job timeout.
-- Total, passed, failed, skipped, and planned counts; repository listings instead show checked, matched, absent, and failed counts.
+- Total, passed, failed, skipped, and planned counts. Tagging from an existing tag also counts absent sources separately. Repository listings show checked, matched, absent, and failed counts.
 - One row per selected job, grouped by outcome with successful results first and original selection order retained within each group. Rows show exact status, source reference, commit title beside the full resolved SHA when available, destination tag or image, duration, and failure details. A missing commit title is shown as unavailable and does not change the operation's outcome. Builds also show separate build/save outcomes, archive paths, and save errors when saving is requested. Docker image-deletion rows identify the image reference and snapshotted image ID.
 
 `created`, `deleted`, and `built` count as **passed**. `skipped` and `planned` remain separate: a skipped main operation did not run, although a reused Docker image can still be exported when requested, and a planned dry-run job did not execute the operation. Dry-run reports describe the checks performed and do not prove that a later build or tag write will succeed. Reports contain result details rather than raw Docker logs, configuration contents, environment variables, command-line arguments, or build arguments.
@@ -1001,7 +1017,7 @@ The per-job timeout begins when a worker starts that job. It includes GitLab res
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Every selected operation succeeded, was skipped as already satisfied, or was planned successfully |
+| `0` | All results were successful, skipped, confirmed absent, or planned |
 | `1` | One or more operations failed, or an execution/output error occurred |
 | `2` | Invalid/missing arguments, configuration, or credentials |
 

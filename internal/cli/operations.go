@@ -15,21 +15,37 @@ import (
 
 func (a *app) tagJob(c *gitlab.Client, repo config.TagRepository) job {
 	return func(ctx context.Context) result {
-		reference := repo.Commit
-		if reference == "" {
-			reference = repo.Branch
+		r := result{Project: repo.Project, Operation: "tag", Reference: repo.Branch, Tag: repo.Tag, Status: "failed"}
+		phase := "resolving source commit"
+		if repo.FromTag != "" {
+			r.Reference, r.ReferenceType = repo.FromTag, "tag"
+			phase = "resolving source tag " + repo.FromTag
+		} else if repo.Commit != "" {
+			r.Reference = repo.Commit
 		}
-		r := result{Project: repo.Project, Operation: "tag", Reference: reference, Tag: repo.Tag, Status: "failed"}
-		progress(ctx, r, "resolving source commit")
+		progress(ctx, r, phase)
 		if err := ctx.Err(); err != nil {
 			r.Error = fmt.Sprintf("Tag creation for %q in repository %q did not start: %v.", repo.Tag, repo.Project, err)
 			return r
 		}
 		var commit gitlab.CommitDetails
 		var err error
-		if repo.Commit != "" {
+		switch {
+		case repo.FromTag != "":
+			var found bool
+			commit, found, err = c.FindTag(ctx, repo.Project, repo.FromTag)
+			if err != nil {
+				r.Error = fmt.Sprintf("%v Creation of tag %q was not attempted.", err, repo.Tag)
+				return r
+			}
+			if !found {
+				r.Status = "absent"
+				r.Message = fmt.Sprintf("Source tag %q is absent from repository %q. No attempt was made to create %q.", repo.FromTag, repo.Project, repo.Tag)
+				return r
+			}
+		case repo.Commit != "":
 			commit, err = c.ResolveCommitDetails(ctx, repo.Project, repo.Commit)
-		} else {
+		default:
 			commit, err = c.ResolveBranchDetails(ctx, repo.Project, repo.Branch)
 		}
 		if err != nil {
@@ -45,12 +61,17 @@ func (a *app) tagJob(c *gitlab.Client, repo config.TagRepository) job {
 				return r
 			}
 		}
-		phase := "checking existing tag and creating tag if absent"
-		if a.dryRun {
-			phase = "dry run: checking tag without creating it"
+		if repo.FromTag == repo.Tag {
+			// The source lookup already confirmed this exact destination.
+			r.Status = "skipped"
+		} else {
+			phase = "checking existing tag and creating tag if absent"
+			if a.dryRun {
+				phase = "dry run: checking tag without creating it"
+			}
+			progress(ctx, r, phase)
+			r.Status, err = c.EnsureTag(ctx, repo.Project, sha, repo.Tag, repo.Message, a.dryRun)
 		}
-		progress(ctx, r, phase)
-		r.Status, err = c.EnsureTag(ctx, repo.Project, sha, repo.Tag, repo.Message, a.dryRun)
 		if err != nil {
 			r.Status = "failed"
 			r.Error = err.Error()

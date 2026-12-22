@@ -16,6 +16,7 @@ type result struct {
 	Project                string   `json:"project"`
 	Operation              string   `json:"operation"`
 	Reference              string   `json:"reference,omitempty"`
+	ReferenceType          string   `json:"reference_type,omitempty"`
 	Commit                 string   `json:"commit,omitempty"`
 	CommitTitle            string   `json:"commit_title,omitempty"`
 	Tag                    string   `json:"tag,omitempty"`
@@ -34,6 +35,10 @@ type result struct {
 	Error                  string   `json:"error,omitempty"`
 	Message                string   `json:"message,omitempty"`
 	Duration               string   `json:"duration"`
+}
+
+func (r result) taggingFromExistingTag() bool {
+	return r.Operation == "tag" && r.ReferenceType == "tag"
 }
 
 type job func(context.Context) result
@@ -84,6 +89,9 @@ func writeResults(out io.Writer, format string, results []result) error {
 	if len(results) == 0 {
 		_, err := fmt.Fprintln(out, "0 total; no jobs were selected.")
 		return err
+	}
+	if results[0].taggingFromExistingTag() {
+		return writeTagCopyResults(out, results)
 	}
 	for _, r := range results {
 		if r.BatchID != "" {
@@ -195,6 +203,38 @@ func writeResults(out io.Writer, format string, results []result) error {
 		_, err = fmt.Fprintf(out, "%d image build(s) completed; Docker save: %d saved, %d failed, %d planned, %d not run.\n",
 			completedBuilds, saveCounts["saved"], saveCounts["failed"], saveCounts["planned"], saveCounts["not-run"])
 	}
+	return err
+}
+
+func writeTagCopyResults(out io.Writer, results []result) error {
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "PROJECT\tSTATUS\tSOURCE TAG\tCOMMIT\tDESTINATION TAG")
+	counts := map[string]int{}
+	for _, r := range results {
+		commit := r.Commit
+		if commit == "" {
+			commit = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Project, r.Status, terminalTableText(r.Reference), commit, terminalTableText(r.Tag))
+		counts[r.Status]++
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, r := range results {
+		if r.Error != "" {
+			if _, err := fmt.Fprintf(out, "\n%s — %s\n", r.Project, r.Error); err != nil {
+				return err
+			}
+		}
+	}
+	if counts["absent"] > 0 {
+		if _, err := fmt.Fprintf(out, "\nSource tag %q was missing in repositories marked absent. No tag was created there.\n", results[0].Reference); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(out, "\n%d total; %d created, %d failed, %d skipped, %d absent, %d planned.\n",
+		len(results), counts["created"], counts["failed"], counts["skipped"], counts["absent"], counts["planned"])
 	return err
 }
 

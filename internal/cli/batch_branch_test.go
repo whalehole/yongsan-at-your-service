@@ -34,7 +34,7 @@ func TestBatchUsesSharedBranchFromFlagOrPrompt(t *testing.T) {
 			if !interactive {
 				args = append(args, "--branch", "release/test", "--non-interactive")
 			}
-			_, prompts, err := executeTest(args, "release/test\n", interactive)
+			_, prompts, err := executeTest(args, "1\nrelease/test\n", interactive)
 			if err != nil || branches.Load() != 2 {
 				t.Fatalf("branch requests=%d err=%v", branches.Load(), err)
 			}
@@ -45,11 +45,11 @@ func TestBatchUsesSharedBranchFromFlagOrPrompt(t *testing.T) {
 	}
 }
 
-func TestBatchRequiresBranchWithoutChangingDelete(t *testing.T) {
+func TestBatchRequiresSourceWithoutChangingDelete(t *testing.T) {
 	workingDirectory(t)
 	writeConfig(t, "https://gitlab.example.com", "tagging:\n  defaults:\n    tag: v1\n  repositories:\n    - project: group/a\n")
 	_, _, err := executeTest([]string{"tag", "batch", "--all-groups", "--non-interactive"}, "", false)
-	if ExitCode(err) != 2 || !strings.Contains(err.Error(), "--branch") {
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), "--branch") || !strings.Contains(err.Error(), "--from-tag") {
 		t.Fatalf("error=%v", err)
 	}
 }

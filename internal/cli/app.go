@@ -316,14 +316,23 @@ func (a *app) tagOne() *cobra.Command {
 func (a *app) tagBatch() *cobra.Command {
 	var report batchReportOptions
 	var scope groupOptions
-	var tag, message, branch string
+	var tag, message, branch, fromTag string
 	var only []string
 	var concurrency int
-	cmd := &cobra.Command{Use: "batch", Short: "Tag repositories from tagging.repositories in yas.yaml", Args: cobra.NoArgs}
+	cmd := &cobra.Command{
+		Use:   "batch",
+		Short: "Tag repositories from tagging.repositories in yas.yaml",
+		Long: "Choose a source branch or an existing Git tag for all selected repositories.\n" +
+			"Each repository resolves its own source commit. Existing tags are never moved.",
+		Example: "  yas tag batch --all-groups --from-tag 1.2.0 --tag 1.2.1 --dry-run\n" +
+			"  yas tag batch --group my-group --branch main --tag 1.2.1",
+		Args: cobra.NoArgs,
+	}
 	report.bind(cmd)
 	scope.bind(cmd)
 	f := cmd.Flags()
-	f.StringVar(&branch, "branch", "", "Source branch for every selected repository (required; prompted if missing)")
+	f.StringVar(&branch, "branch", "", "Source branch for all selected repositories (exclusive with --from-tag)")
+	f.StringVar(&fromTag, "from-tag", "", "Existing Git tag to resolve in each repository (overrides configured commit pins)")
 	f.StringVar(&tag, "tag", "", "Override the destination tag for every selected repository")
 	f.StringVar(&message, "message", "", "Override the tag annotation for every selected repository")
 	f.StringArrayVar(&only, "only", nil, "Select a configured project identifier (repeatable)")
@@ -331,6 +340,15 @@ func (a *app) tagBatch() *cobra.Command {
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := report.validate(cmd); err != nil {
 			return usageError(err)
+		}
+		if changed(cmd, "branch") && changed(cmd, "from-tag") {
+			return usageError(fmt.Errorf("--branch and --from-tag cannot be used together"))
+		}
+		if changed(cmd, "from-tag") && fromTag == "" {
+			return usageError(fmt.Errorf("--from-tag must not be empty"))
+		}
+		if changed(cmd, "branch") && branch == "" {
+			return usageError(fmt.Errorf("--branch must not be empty"))
 		}
 		cfg, err := a.load(cmd, "tag", true)
 		if err != nil {
@@ -354,7 +372,7 @@ func (a *app) tagBatch() *cobra.Command {
 		if err != nil {
 			return usageError(err)
 		}
-		if err := a.prompt.required(cmd.Context(), "branch", "Source branch for all selected repositories", &branch, config.ValidateGitRef); err != nil {
+		if err := a.prompt.batchTagSource(cmd.Context(), &branch, &fromTag); err != nil {
 			return usageError(err)
 		}
 		needsTag := false
@@ -371,7 +389,11 @@ func (a *app) tagBatch() *cobra.Command {
 		repos := make([]config.TagRepository, 0, len(indices))
 		for _, i := range indices {
 			r := config.ApplyTagDefaults(cfg.Tagging.Repositories[i], cfg.Tagging.Defaults)
-			r.Branch = branch
+			r.Branch, r.FromTag = branch, fromTag
+			if fromTag != "" {
+				// A pin applies only to branch-based tagging.
+				r.Commit = ""
+			}
 			if changed(cmd, "tag") || needsTag {
 				r.Tag = tag
 			}
